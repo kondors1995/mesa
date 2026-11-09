@@ -2932,6 +2932,8 @@ tu6_scissor_size(struct tu_device *dev, const struct vk_viewport_state *vp)
    if constexpr (CHIP == A5XX)
       return tu5_scissor_size(vp);
 
+   if (vp->scissor_count == 0)
+      return 0;
    return 1 + vp->scissor_count * 2;
 }
 
@@ -2943,6 +2945,8 @@ tu6_emit_scissor(struct tu_cs *cs, const struct vk_viewport_state *vp)
       tu5_emit_scissor(cs, vp);
       return;
    }
+   if (vp->scissor_count == 0)
+      return;
 
    tu_cs_emit_pkt4(cs, GRAS_SC_SCREEN_SCISSOR_TL(CHIP, 0).reg, vp->scissor_count * 2);
 
@@ -3066,6 +3070,8 @@ tu6_emit_scissor_fdm(struct tu_cs *cs, struct tu_cmd_buffer *cmd,
       state.vp.scissor_count = cmd->state.max_fdm_layers;
    unsigned size = TU_CALLX(cmd->device, tu6_scissor_size)(cmd->device, &state.vp);
    tu_cs_begin_sub_stream(&cmd->sub_cs, size, cs);
+   if (size == 0)
+      return;
    tu_create_fdm_bin_patchpoint(cmd, cs, size, TU_FDM_NONE, fdm_apply_scissors,
                                 state);
 }
