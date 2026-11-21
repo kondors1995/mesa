@@ -1679,6 +1679,20 @@ tu_get_image_subresource_layout(struct tu_image *image,
    if (image->vk.image_type == VK_IMAGE_TYPE_3D)
       pLayout->subresourceLayout.size *= u_minify(layout->depth0, pSubresource->imageSubresource.mipLevel);
 
+   /* A repacked YUV plane's fdl layout describes the private repack BO.
+    * The image memory (the AHB) keeps the gralloc layout, so report that.
+    */
+   uint32_t plane = tu6_plane_index(image->vk.format,
+                                    pSubresource->imageSubresource.aspectMask);
+   if (image->has_yuv_repack && plane < 3 && image->yuv_repack[plane].needed) {
+      pLayout->subresourceLayout.offset = image->yuv_repack[plane].src_offset;
+      pLayout->subresourceLayout.rowPitch = image->yuv_repack[plane].src_pitch;
+      pLayout->subresourceLayout.size =
+         (uint64_t)layout->height0 * image->yuv_repack[plane].src_pitch;
+      pLayout->subresourceLayout.depthPitch = pLayout->subresourceLayout.size;
+      pLayout->subresourceLayout.arrayPitch = pLayout->subresourceLayout.size;
+   }
+
    VkSubresourceHostMemcpySizeEXT *memcpy_size =
       vk_find_struct(pLayout, SUBRESOURCE_HOST_MEMCPY_SIZE_EXT);
    if (memcpy_size) {

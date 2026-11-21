@@ -2773,11 +2773,20 @@ tu_image_view_copy_blit(struct fdl6_view *iview,
       aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT;
    }
 
-   const struct fdl_layout *layout =
-      &image->layout[tu6_plane_index(image->vk.format, aspect_mask)];
+   uint32_t plane = tu6_plane_index(image->vk.format, aspect_mask);
+   const struct fdl_layout *layout = &image->layout[plane];
+
+   /* A repacked YUV plane's layout is relative to the repack BO, not to the
+    * AHB, like in tu_image_view_init(). Copies read the repacked data;
+    * writes to such a plane don't reach the AHB.
+    */
+   uint64_t iova = image->iova;
+   if (image->has_yuv_repack && image->repack_bo && plane < 3 &&
+       image->yuv_repack[plane].needed)
+      iova = image->repack_bo->iova;
 
    const struct fdl_view_args args = {
-      .iova = image->iova,
+      .iova = iova,
       .base_miplevel = subres->mipLevel,
       .level_count = 1,
       .base_array_layer = subres->baseArrayLayer + layer,
