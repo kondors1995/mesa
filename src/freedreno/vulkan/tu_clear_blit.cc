@@ -6893,6 +6893,13 @@ tu_repack_yuv_image(struct tu_cmd_buffer *cmd, struct tu_image *image)
    if (!cmd->state.pass)
       tu_emit_cache_flush_ccu<CHIP>(cmd, &cmd->cs, TU_CMD_CCU_SYSMEM);
 
+   /* The source rows were written by an external producer (decoder, camera,
+    * CPU); make sure the 2D engine does not read stale UCHE lines.
+    */
+   tu_cs_emit_pkt7(&cmd->cs, CP_EVENT_WRITE, 1);
+   tu_cs_emit(&cmd->cs, CP_EVENT_WRITE_0_EVENT(CACHE_INVALIDATE));
+   tu_cs_emit_wfi(&cmd->cs);
+
    tu_emit_yuv_repack_ops<CHIP>(cmd->device, &cmd->cs, image);
 }
 TU_GENX(tu_repack_yuv_image);
@@ -6926,6 +6933,13 @@ tu_build_yuv_repack_cs(struct tu_device *device, struct tu_image *image)
 
    tu_cs_emit_wfi(cs);
    tu_emit_rb_ccu_cntl<CHIP>(cs, device, false);
+
+   /* The source rows were written by an external producer (decoder, camera,
+    * CPU); make sure the 2D engine does not read stale UCHE lines.
+    */
+   tu_cs_emit_pkt7(cs, CP_EVENT_WRITE, 1);
+   tu_cs_emit(cs, CP_EVENT_WRITE_0_EVENT(CACHE_INVALIDATE));
+   tu_cs_emit_wfi(cs);
 
    tu_emit_yuv_repack_ops<CHIP>(device, cs, image);
 
