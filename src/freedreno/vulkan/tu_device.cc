@@ -407,7 +407,11 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_shader_module_identifier = true,
       .EXT_shader_replicated_composites = true,
       .EXT_shader_stencil_export = !is_a5xx,
-      .EXT_shader_subgroup_ballot = !is_a5xx && tu_subgroup_size(device) <= 64,
+      /* gl_SubGroupInvocationARB and the masks in vertex/fragment stages
+       * need GETFIBERID, which the A6xx gen1/gen2 parts don't have.
+       */
+      .EXT_shader_subgroup_ballot =
+         device->info->props.has_getfiberid && tu_subgroup_size(device) <= 64,
       .EXT_shader_subgroup_vote = !is_a5xx,
       .EXT_shader_uniform_buffer_unsized_array = true,
       .EXT_shader_viewport_index_layer = device->info->props.has_hw_multiview,
