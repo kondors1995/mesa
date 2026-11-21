@@ -165,7 +165,7 @@ vk_gralloc_to_drm_explicit_layout(
    VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
    VkSubresourceLayout *out_layouts, int max_planes)
 {
-   struct u_gralloc_buffer_basic_info info;
+   struct u_gralloc_buffer_basic_info info = {0};
    struct u_gralloc *u_gralloc = vk_android_get_ugralloc();
    assert(u_gralloc);
 
@@ -235,6 +235,14 @@ vk_gralloc_to_drm_explicit_layout(
        * so out_layouts[1].offset currently equals Y_size + UV_meta_size.
        * Shift to UV_meta start (Y_meta_size + Y_size) for Turnip's layout.
        */
+      /* The metadata sizes follow the size gralloc laid the buffer out
+       * for, which differs from the image size in adaptive playback.
+       */
+      if (info.layout_width && info.layout_height) {
+         width = info.layout_width;
+         height = info.layout_height;
+      }
+
       uint32_t y_block_w = 32, y_block_h = 8;
       uint32_t uv_block_w = 16, uv_block_h = 8;
       if (info.drm_fourcc == DRM_FORMAT_NV15) {
@@ -1162,7 +1170,7 @@ get_ahb_buffer_format_properties2(
       .hal_format = desc.format,
    };
 
-   struct u_gralloc_buffer_basic_info info;
+   struct u_gralloc_buffer_basic_info info = {0};
    if (u_gralloc_get_buffer_basic_info(vk_android_get_ugralloc(), &gr_handle,
                                        &info) != 0) {
       mesa_loge("Failed to get u_gralloc_buffer_basic_info");

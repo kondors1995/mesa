@@ -42,6 +42,7 @@ static const char caf_gralloc_author[] = "Code Aurora Forum";
 #define QCOM_GRALLOC_PROBE_FORMAT 1 /* HAL_PIXEL_FORMAT_RGBA_8888 */
 
 #define GRALLOC_MODULE_PERFORM_GET_STRIDE 2
+#define GRALLOC_MODULE_PERFORM_GET_CUSTOM_STRIDE_AND_HEIGHT_FROM_HANDLE 4
 #define GRALLOC_MODULE_PERFORM_GET_COLOR_SPACE_FROM_HANDLE 6
 #define GRALLOC_MODULE_PERFORM_GET_YUV_PLANE_INFO 7
 #define GRALLOC_MODULE_PERFORM_GET_UBWC_FLAG 9
@@ -117,6 +118,18 @@ get_buffer_info(struct u_gralloc *gralloc,
       out->modifier = DRM_FORMAT_MOD_QCOM_COMPRESSED;
    else
       out->modifier = DRM_FORMAT_MOD_LINEAR;
+
+   /* The plane layout follows the buffer geometry (e.g. a 1920x1088 slice
+    * playing 1280x720 in adaptive playback), not the AHB description size.
+    */
+   int layout_w = 0, layout_h = 0;
+   if (gr->perform(gr->perform_handle,
+                   GRALLOC_MODULE_PERFORM_GET_CUSTOM_STRIDE_AND_HEIGHT_FROM_HANDLE,
+                   hnd->handle, &layout_w, &layout_h) == 0 &&
+       layout_w > 0 && layout_h > 0) {
+      out->layout_width = layout_w;
+      out->layout_height = layout_h;
+   }
 
    if (is_hal_format_yuv(hnd->hal_format)) {
       int ret = fallback_gralloc_get_yuv_info(gralloc, hnd, out);
