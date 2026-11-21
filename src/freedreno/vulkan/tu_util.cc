@@ -652,18 +652,17 @@ static int tu_dbg_log_fd = -1;
 static std::atomic<int> tu_dbg_log_state{0}; /* 0 = unknown, 1 = on, -1 = off */
 static uint32_t tu_dbg_log_lines = 0;
 static uint32_t tu_dbg_log_max_lines = 100000;
-static uint64_t tu_dbg_log_last_check_ns = 0;
 static bool tu_dbg_log_err_reported = false;
 
 static void
 tu_dbg_log_refresh_locked(void)
 {
-   struct timespec ts;
-   clock_gettime(CLOCK_MONOTONIC, &ts);
-   uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
-   if (tu_dbg_log_state != 0 && now_ns - tu_dbg_log_last_check_ns < 500000000ull)
+   /* TU_LOG is read once per process; set it before starting the app.
+    * Re-reading it every 500 ms logged an "Access denied" property line
+    * each time in apps that can't read vendor properties.
+    */
+   if (tu_dbg_log_state != 0)
       return;
-   tu_dbg_log_last_check_ns = now_ns;
 
    const char *prop = os_get_option("TU_LOG");
    bool want = prop && prop[0] && strcmp(prop, "0") != 0;
