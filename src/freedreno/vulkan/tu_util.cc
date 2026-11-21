@@ -666,8 +666,7 @@ tu_dbg_log_refresh_locked(void)
    tu_dbg_log_last_check_ns = now_ns;
 
    const char *prop = os_get_option("TU_LOG");
-   bool want = (prop && prop[0] && strcmp(prop, "0") != 0) ||
-               (access("/data/local/tmp/tu_debug.enable", F_OK) == 0);
+   bool want = prop && prop[0] && strcmp(prop, "0") != 0;
 
    if (want) {
       if (tu_dbg_log_fd < 0) {
@@ -686,7 +685,7 @@ tu_dbg_log_refresh_locked(void)
          if (prop && atoi(prop) > 1)
             tu_dbg_log_max_lines = (uint32_t)atoi(prop);
       }
-      if (access("/data/local/tmp/tu_debug.reset", F_OK) == 0) {
+      if (want && access("/data/local/tmp/tu_debug.reset", F_OK) == 0) {
          unlink("/data/local/tmp/tu_debug.reset");
          if (ftruncate(tu_dbg_log_fd, 0) == 0)
             lseek(tu_dbg_log_fd, 0, SEEK_SET);
