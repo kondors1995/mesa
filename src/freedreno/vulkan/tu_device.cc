@@ -3974,7 +3974,9 @@ tu_AllocateMemory(VkDevice _device,
       AHardwareBuffer_describe(mem->vk.ahardware_buffer, &ahb_desc);
       if (tu_hal_format_is_tp10(ahb_desc.format))
          mem->image->is_tp10 = true;
-      else if (tu_hal_format_is_nv21(ahb_desc.format))
+      else if (tu_android_buffer_is_nv21(
+                  AHardwareBuffer_getNativeHandle(mem->vk.ahardware_buffer),
+                  ahb_desc.format, ahb_desc.stride))
          mem->image->is_nv21 = true;
 
       VkImageDrmFormatModifierExplicitCreateInfoEXT eci;

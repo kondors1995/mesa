@@ -16,6 +16,9 @@
 #include "util/u_atomic.h"
 #include "util/u_debug.h"
 #include "vk_android.h"
+#ifdef VK_USE_PLATFORM_ANDROID_KHR
+#include "util/u_gralloc/u_gralloc.h"
+#endif
 #include "vk_debug_utils.h"
 #include "vk_util.h"
 #include "vk_ycbcr_conversion.h"
@@ -1037,6 +1040,26 @@ TU_GENX(tu_image_init);
 
 /* Deferred ANB image support for ANB v8+ aliased images. */
 #ifdef VK_USE_PLATFORM_ANDROID_KHR
+bool
+tu_android_buffer_is_nv21(const struct native_handle *handle,
+                          uint32_t hal_format, uint32_t stride)
+{
+   struct u_gralloc *gralloc = vk_android_get_ugralloc();
+   if (gralloc && handle) {
+      struct u_gralloc_buffer_handle hnd = {
+         .handle = handle,
+         .hal_format = (int)hal_format,
+         .pixel_stride = (int)stride,
+      };
+      struct u_gralloc_buffer_basic_info info = {};
+      if (u_gralloc_get_buffer_basic_info(gralloc, &hnd, &info) == 0 &&
+          info.drm_fourcc)
+         return info.drm_fourcc == DRM_FORMAT_NV21;
+   }
+
+   return tu_hal_format_is_nv21(hal_format);
+}
+
 static VkResult
 tu_android_get_wsi_memory(struct tu_device *dev,
                           const VkBindImageMemoryInfo *bind_info,
@@ -1052,7 +1075,8 @@ tu_android_get_wsi_memory(struct tu_device *dev,
 
    if (anb && tu_hal_format_is_tp10(anb->format))
       img->is_tp10 = true;
-   else if (anb && tu_hal_format_is_nv21(anb->format))
+   else if (anb && tu_android_buffer_is_nv21(anb->handle, anb->format,
+                                             anb->stride))
       img->is_nv21 = true;
 
    /* Inject ANB into the deferred pNext chain to leverage the existing common
