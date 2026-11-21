@@ -6851,37 +6851,37 @@ tu_emit_yuv_repack_ops(struct tu_device *device,
 
       const struct fdl_layout *layout = &image->layout[p];
       enum pipe_format fmt = layout->format;
+      const uint32_t src_pitch = image->yuv_repack[p].src_pitch;
+      const uint32_t dst_pitch = fdl_pitch(layout, 0);
+      const uint64_t src_base = image->iova + image->yuv_repack[p].src_offset;
+      const uint64_t dst_base = image->repack_bo->iova +
+                                fdl_surface_offset(layout, 0, 0);
 
-      struct fdl6_view dst;
-      const struct fdl_view_args args = {
-         .iova = image->repack_bo->iova,
-         .base_miplevel = 0,
-         .level_count = 1,
-         .base_array_layer = 0,
-         .layer_count = 1,
-         .swiz = {
-            PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W
-         },
-         .format = fmt,
-         .type = FDL_VIEW_TYPE_2D,
-      };
-      fdl6_view_init<CHIP>(&dst, &layout, &args, false);
+      /* The 2D engine needs a 64-byte aligned source pitch, which gralloc's
+       * chroma pitch (e.g. 544 for a 1080-wide YV12 buffer) isn't. Rows
+       * whose start addresses have the same 64-byte misalignment repeat
+       * every 64 / gcd(pitch, 64) rows, so copy each such row set with one
+       * strided blit: k * pitch is 64-byte aligned, and the misalignment of
+       * the first row becomes an x offset into the source. This is the same
+       * per-row copy as before in k blits instead of one per row.
+       */
+      const uint32_t k = 64 / MIN2(1u << (ffs(src_pitch) - 1), 64u);
 
       r2d_setup_common<CHIP>(NULL, cs, fmt, fmt, VK_IMAGE_ASPECT_COLOR_BIT, 0,
                              false, false, false);
-      r2d_dst<CHIP>(cs, &dst, 0, fmt);
 
-      for (uint32_t y = 0; y < layout->height0; y++) {
-         uint64_t src_va = image->iova + image->yuv_repack[p].src_offset +
-                           (uint64_t)y * image->yuv_repack[p].src_pitch;
+      for (uint32_t r = 0; r < MIN2(k, layout->height0); r++) {
+         uint32_t rows = (layout->height0 - r + k - 1) / k;
+         uint64_t src_va = src_base + (uint64_t)r * src_pitch;
          uint32_t x = (src_va & 63) / layout->cpp;
-         uint32_t src_pitch = align(image->yuv_repack[p].src_pitch, 64);
 
-         r2d_src_buffer<CHIP>(NULL, cs, fmt, src_va & ~63, src_pitch,
-                              x + layout->width0, 1, fmt);
-         r2d_coords<CHIP>(NULL, cs, (VkOffset2D){0, (int32_t)y},
+         r2d_dst_buffer(cs, fmt, dst_base + (uint64_t)r * dst_pitch,
+                        k * dst_pitch, fmt);
+         r2d_src_buffer<CHIP>(NULL, cs, fmt, src_va & ~63ull, k * src_pitch,
+                              x + layout->width0, rows, fmt);
+         r2d_coords<CHIP>(NULL, cs, (VkOffset2D){0, 0},
                           (VkOffset2D){(int32_t)x, 0},
-                          (VkExtent2D){layout->width0, 1});
+                          (VkExtent2D){layout->width0, rows});
          r2d_run_device<CHIP>(device, cs);
       }
 
