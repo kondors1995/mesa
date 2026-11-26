@@ -5496,6 +5496,23 @@ tu_CmdClearAttachments(VkCommandBuffer commandBuffer,
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
 
+   /* VK_QCOM_render_pass_transform: rects are in the logical space. */
+   VkClearRect rpt_rects_small[16];
+   VkClearRect *rpt_rects = NULL;
+   if (cmd->state.rp_transform_active && cmd->state.rp_transform) {
+      rpt_rects = rectCount <= ARRAY_SIZE(rpt_rects_small) ? rpt_rects_small :
+         (VkClearRect *) malloc(rectCount * sizeof(VkClearRect));
+      if (rpt_rects) {
+         for (uint32_t i = 0; i < rectCount; i++) {
+            rpt_rects[i] = pRects[i];
+            rpt_rects[i].rect = tu_rpt_rect(cmd->state.rp_transform,
+                                            cmd->state.rp_native_size,
+                                            pRects[i].rect);
+         }
+         pRects = rpt_rects;
+      }
+   }
+
    for (uint32_t j = 0; j < attachmentCount; j++) {
       if ((pAttachments[j].aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
          continue;
@@ -5515,6 +5532,9 @@ tu_CmdClearAttachments(VkCommandBuffer commandBuffer,
       tu_clear_attachments<CHIP>(cmd, attachmentCount, pAttachments,
                                  rectCount, pRects);
    }
+
+   if (rpt_rects && rpt_rects != rpt_rects_small)
+      free(rpt_rects);
 }
 TU_GENX(tu_CmdClearAttachments);
 
@@ -6907,11 +6927,14 @@ tu_repack_yuv_image(struct tu_cmd_buffer *cmd, struct tu_image *image)
       tu_emit_cache_flush_ccu<CHIP>(cmd, &cmd->cs, TU_CMD_CCU_SYSMEM);
 
    tu6_emit_window_scissor<CHIP>(&cmd->cs, 0, 0, 0x3fff, 0x3fff);
-   tu_cs_emit_regs(&cmd->cs,
-                   A6XX_RB_WINDOW_OFFSET(.x = 0, .y = 0),
-                   A6XX_RB_RESOLVE_WINDOW_OFFSET(.x = 0, .y = 0),
-                   SP_WINDOW_OFFSET(CHIP, .x = 0, .y = 0),
-                   A6XX_TPL1_WINDOW_OFFSET(.x = 0, .y = 0));
+   tu_cs_emit_regs(&cmd->cs, A6XX_RB_WINDOW_OFFSET(.x = 0, .y = 0));
+   tu_cs_emit_regs(&cmd->cs, A6XX_RB_RESOLVE_WINDOW_OFFSET(.x = 0, .y = 0));
+   tu_cs_emit_regs(&cmd->cs, SP_WINDOW_OFFSET(CHIP, .x = 0, .y = 0));
+   tu_cs_emit_regs(&cmd->cs, A6XX_TPL1_WINDOW_OFFSET(.x = 0, .y = 0));
+
+   tu_cs_emit_pkt7(&cmd->cs, CP_EVENT_WRITE, 1);
+   tu_cs_emit(&cmd->cs, CP_EVENT_WRITE_0_EVENT(CACHE_INVALIDATE));
+   tu_cs_emit_wfi(&cmd->cs);
 
    /* The 2D engine reads the chroma planes through UCHE. The producer
     * rewrites the AHB outside of the GPU caches (BufferQueue reuses
@@ -6970,11 +6993,14 @@ tu_build_yuv_repack_cs(struct tu_device *device, struct tu_image *image)
    tu_cs_emit_regs(cs, GRAS_MODE_CNTL(CHIP, 0x2));
 
    tu6_emit_window_scissor<CHIP>(cs, 0, 0, 0x3fff, 0x3fff);
-   tu_cs_emit_regs(cs,
-                   A6XX_RB_WINDOW_OFFSET(.x = 0, .y = 0),
-                   A6XX_RB_RESOLVE_WINDOW_OFFSET(.x = 0, .y = 0),
-                   SP_WINDOW_OFFSET(CHIP, .x = 0, .y = 0),
-                   A6XX_TPL1_WINDOW_OFFSET(.x = 0, .y = 0));
+   tu_cs_emit_regs(cs, A6XX_RB_WINDOW_OFFSET(.x = 0, .y = 0));
+   tu_cs_emit_regs(cs, A6XX_RB_RESOLVE_WINDOW_OFFSET(.x = 0, .y = 0));
+   tu_cs_emit_regs(cs, SP_WINDOW_OFFSET(CHIP, .x = 0, .y = 0));
+   tu_cs_emit_regs(cs, A6XX_TPL1_WINDOW_OFFSET(.x = 0, .y = 0));
+
+   tu_cs_emit_pkt7(cs, CP_EVENT_WRITE, 1);
+   tu_cs_emit(cs, CP_EVENT_WRITE_0_EVENT(CACHE_INVALIDATE));
+   tu_cs_emit_wfi(cs);
 
    /* See tu_repack_yuv_image(): the AHB may have been rewritten since the
     * last submit, don't read the chroma planes from stale UCHE lines.

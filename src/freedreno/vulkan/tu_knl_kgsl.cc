@@ -61,6 +61,26 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
       return ret;
 
    queue->msm_queue_id = req.drawctxt_id;
+   queue->secure_msm_queue_id = 0;
+
+   if (queue->vk.flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT) {
+      struct kgsl_drawctxt_create sec_req = {
+         .flags = KGSL_CONTEXT_SAVE_GMEM |
+                  KGSL_CONTEXT_NO_GMEM_ALLOC |
+                  KGSL_CONTEXT_PREAMBLE |
+                  KGSL_CONTEXT_SECURE,
+      };
+      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &sec_req);
+      if (ret) {
+         struct kgsl_drawctxt_destroy destroy_req = {
+            .drawctxt_id = queue->msm_queue_id,
+         };
+         safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &destroy_req);
+         queue->msm_queue_id = 0;
+         return ret;
+      }
+      queue->secure_msm_queue_id = sec_req.drawctxt_id;
+   }
 
    return 0;
 }
@@ -73,6 +93,13 @@ kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
    };
 
    safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &req);
+
+   if (queue->secure_msm_queue_id) {
+      struct kgsl_drawctxt_destroy sec_req = {
+         .drawctxt_id = queue->secure_msm_queue_id,
+      };
+      safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &sec_req);
+   }
 }
 
 static void kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo);
@@ -330,6 +357,10 @@ kgsl_bo_init(struct tu_device *dev,
    if (flags & TU_BO_ALLOC_NO_32B_ROLLOVER)
       kgsl_flags |= KGSL_MEMFLAGS_FORCE_32BIT;
 
+   if ((mem_property & VK_MEMORY_PROPERTY_PROTECTED_BIT) ||
+       (flags & TU_BO_ALLOC_PROTECTED))
+      kgsl_flags |= KGSL_MEMFLAGS_SECURE;
+
    uint32_t id;
    uint64_t mmapsize, gpuaddr;
    int ret;
@@ -439,6 +470,8 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
    int ret;
 
    req.flags |= kgsl_align_flag(align);
+   if (flags & TU_BO_ALLOC_PROTECTED)
+      req.flags |= KGSL_MEMFLAGS_SECURE;
 
    ret = safe_ioctl(dev->physical_device->local_fd,
                     IOCTL_KGSL_GPUOBJ_IMPORT, &req);
@@ -685,6 +718,27 @@ kgsl_is_memory_type_supported(int fd, uint32_t flags)
 }
 
 static bool
+kgsl_is_protected_supported(int fd)
+{
+   struct kgsl_drawctxt_create req = {
+      .flags = KGSL_CONTEXT_SAVE_GMEM |
+               KGSL_CONTEXT_NO_GMEM_ALLOC |
+               KGSL_CONTEXT_PREAMBLE |
+               KGSL_CONTEXT_SECURE,
+   };
+
+   if (safe_ioctl(fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req) != 0)
+      return false;
+
+   struct kgsl_drawctxt_destroy destroy_req = {
+      .drawctxt_id = req.drawctxt_id,
+   };
+   safe_ioctl(fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &destroy_req);
+
+   return kgsl_is_memory_type_supported(fd, KGSL_MEMFLAGS_SECURE);
+}
+
+static bool
 kgsl_is_virtual_bo_supported(int fd)
 {
    bool supported = false;
@@ -757,6 +811,7 @@ struct kgsl_syncobj
    enum kgsl_syncobj_state state;
 
    struct tu_queue *queue;
+   uint32_t context_id;
    uint32_t timestamp;
 
    int fd;
@@ -817,13 +872,13 @@ kgsl_syncobj_dup(struct tu_device *device, const struct kgsl_syncobj *s, struct 
 }
 
 static int
-timestamp_to_fd(struct tu_queue *queue, uint32_t timestamp)
+timestamp_to_fd(struct tu_queue *queue, uint32_t context_id, uint32_t timestamp)
 {
    int fd;
    struct kgsl_timestamp_event event = {
       .type = KGSL_TIMESTAMP_EVENT_FENCE,
       .timestamp = timestamp,
-      .context_id = queue->msm_queue_id,
+      .context_id = context_id,
       .priv = &fd,
       .len = sizeof(fd),
    };
@@ -839,7 +894,7 @@ static int
 kgsl_syncobj_ts_to_fd(const struct kgsl_syncobj *syncobj)
 {
    assert(syncobj->state == KGSL_SYNCOBJ_STATE_TS);
-   return timestamp_to_fd(syncobj->queue, syncobj->timestamp);
+   return timestamp_to_fd(syncobj->queue, syncobj->context_id, syncobj->timestamp);
 }
 
 /* return true if timestamp a is greater (more recent) then b
@@ -947,8 +1002,12 @@ kgsl_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
                       uint64_t timeout_ns)
 {
    uint64_t abs_timeout_ns = os_time_get_absolute_timeout(timeout_ns);
+   uint32_t ctx_id =
+      (queue->secure_msm_queue_id && queue->last_submit_protected)
+         ? queue->secure_msm_queue_id
+         : queue->msm_queue_id;
 
-   return wait_timestamp_safe(queue->device, queue->msm_queue_id, fence, abs_timeout_ns);
+   return wait_timestamp_safe(queue->device, ctx_id, fence, abs_timeout_ns);
 }
 
 static VkResult
@@ -998,7 +1057,7 @@ kgsl_syncobj_wait(struct tu_device *device,
       return VK_TIMEOUT;
 
    case KGSL_SYNCOBJ_STATE_TS: {
-      return wait_timestamp_safe(device, s->queue->msm_queue_id, s->timestamp, abs_timeout_ns);
+      return wait_timestamp_safe(device, s->context_id, s->timestamp, abs_timeout_ns);
    }
 
    case KGSL_SYNCOBJ_STATE_FD: {
@@ -1047,12 +1106,14 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
     * have to convert them into FDs
     */
    bool convert_ts_to_fd = false;
+   uint32_t wait_ctx_id = 0;
    kgsl_syncobj_foreach_state(syncobjs, KGSL_SYNCOBJ_STATE_TS) {
-      if (queue != NULL && sync->queue != queue) {
+      if (queue != NULL && (sync->queue != queue || sync->context_id != wait_ctx_id)) {
          convert_ts_to_fd = true;
          break;
       }
       queue = sync->queue;
+      wait_ctx_id = sync->context_id;
    }
 
    /* If we have no FD nor TS syncobjs then we can return immediately */
@@ -1072,7 +1133,7 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
    if (convert_ts_to_fd) {
       kgsl_syncobj_foreach_state(syncobjs, KGSL_SYNCOBJ_STATE_TS) {
          struct pollfd *poll_fd = static_cast<struct pollfd *>(u_vector_add(&poll_fds));
-         poll_fd->fd = timestamp_to_fd(sync->queue, sync->timestamp);
+         poll_fd->fd = timestamp_to_fd(sync->queue, sync->context_id, sync->timestamp);
          if (poll_fd->fd < 0) {
             result = kgsl_sync_error(device, "timestamp fence creation", errno);
             goto finish;
@@ -1092,7 +1153,7 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
 
       if (num_fds && queue) {
          struct pollfd *poll_fd = static_cast<struct pollfd *>(u_vector_add(&poll_fds));
-         poll_fd->fd = timestamp_to_fd(queue, lowest_timestamp);
+         poll_fd->fd = timestamp_to_fd(queue, wait_ctx_id, lowest_timestamp);
          if (poll_fd->fd < 0) {
             result = kgsl_sync_error(device, "timestamp fence creation", errno);
             goto finish;
@@ -1111,7 +1172,7 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
    }
 
    if (u_vector_length(&poll_fds) == 0) {
-      result = wait_timestamp_safe(device, queue->msm_queue_id, lowest_timestamp, MIN2(abs_timeout_ns, INT64_MAX));
+      result = wait_timestamp_safe(device, wait_ctx_id, lowest_timestamp, MIN2(abs_timeout_ns, INT64_MAX));
    } else {
       int ret, i;
 
@@ -1675,7 +1736,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
       break;
 
    case KGSL_SYNCOBJ_STATE_TS:
-      ts.context_id = wait_sync.queue->msm_queue_id;
+      ts.context_id = wait_sync.context_id;
       ts.timestamp = wait_sync.timestamp;
 
       has_sync = true;
@@ -1701,6 +1762,11 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
    uint32_t timestamp = 0;
    uint64_t gpu_offset = 0;
 
+   uint32_t submit_ctx_id =
+      (queue->secure_msm_queue_id && queue->last_submit_protected)
+         ? queue->secure_msm_queue_id
+         : queue->msm_queue_id;
+
    if (submit->bind_cmds.size == 0) {
       struct kgsl_gpu_command req = {
          .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST,
@@ -1711,7 +1777,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
          .synclist = reinterpret_cast<uintptr_t>(&sync),
          .syncsize = sizeof(sync),
          .numsyncs = has_sync != 0 ? 1 : 0,
-         .context_id = queue->msm_queue_id,
+         .context_id = submit_ctx_id,
       };
 
       if (profiling_buffer) {
@@ -1819,6 +1885,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
       kgsl_syncobj_reset(signal_sync);
       signal_sync->state = KGSL_SYNCOBJ_STATE_TS;
       signal_sync->queue = queue;
+      signal_sync->context_id = submit_ctx_id;
       signal_sync->timestamp = timestamp;
    }
 
@@ -1976,6 +2043,9 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
 
    VkResult result = VK_ERROR_INITIALIZATION_FAILED;
 
+   uint32_t ubwc_version = 0;
+   bool has_ubwc_version = false;
+
    struct kgsl_devinfo info;
    if (get_kgsl_prop(fd, KGSL_PROP_DEVICE_INFO, &info, sizeof(info)))
       goto fail;
@@ -1989,9 +2059,10 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
                      sizeof(highest_bank_bit)))
       goto fail;
 
-   uint32_t ubwc_version;
-   if (get_kgsl_prop(fd, KGSL_PROP_UBWC_MODE, &ubwc_version,
-                     sizeof(ubwc_version)))
+   has_ubwc_version =
+      get_kgsl_prop(fd, KGSL_PROP_UBWC_MODE, &ubwc_version,
+                    sizeof(ubwc_version)) == VK_SUCCESS;
+   if (!has_ubwc_version)
       ubwc_version = 0;
 
    if (get_kgsl_prop(fd, KGSL_PROP_UCHE_TRAP_BASE, &device->uche_trap_base,
@@ -2042,6 +2113,7 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
    device->has_sparse = kgsl_is_virtual_bo_supported(fd);
    device->has_sparse_prr = device->has_sparse;
    device->has_lazy_bos = device->has_sparse;
+   device->has_protected_memory = kgsl_is_protected_supported(fd);
    if (get_kgsl_prop(fd, KGSL_PROP_GPU_VA64_SIZE, &device->va_size,
                      sizeof(device->va_size))) {
       uint32_t bitness = 48;
@@ -2068,8 +2140,9 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
     */
    switch (ubwc_version) {
    case 0:
-      device->ubwc_config.bank_swizzle_levels = 0;
-      device->ubwc_config.macrotile_mode = FDL_MACROTILE_4_CHANNEL;
+      device->ubwc_config.bank_swizzle_levels = has_ubwc_version ? 0 : ~0;
+      device->ubwc_config.macrotile_mode =
+         has_ubwc_version ? FDL_MACROTILE_4_CHANNEL : FDL_MACROTILE_INVALID;
       break;
    case KGSL_UBWC_1_0:
       device->ubwc_config.bank_swizzle_levels = 0x7;
