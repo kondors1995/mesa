@@ -257,10 +257,13 @@ get_fourcc_from_hal_format(int native)
       return DRM_FORMAT_RGB565;
    case HAL_PIXEL_FORMAT_BGR_565:
       return DRM_FORMAT_BGR565;
+   /* The legacy HAL 16-bit RGBA formats keep R in the top bits and A in
+    * the low bits (pixelflinger layout), i.e. DRM RGBA5551/RGBA4444.
+    */
    case HAL_PIXEL_FORMAT_RGBA_5551:
-      return DRM_FORMAT_ABGR1555;
+      return DRM_FORMAT_RGBA5551;
    case HAL_PIXEL_FORMAT_RGBA_4444:
-      return DRM_FORMAT_ABGR4444;
+      return DRM_FORMAT_RGBA4444;
    case HAL_PIXEL_FORMAT_RGB_888:
       return DRM_FORMAT_BGR888;
    case HAL_PIXEL_FORMAT_BGR_888:
