@@ -167,8 +167,11 @@ struct tu_knl {
                             struct vk_sync_wait *waits, uint32_t wait_count,
                             struct vk_sync_signal *signals, uint32_t signal_count,
                             struct tu_u_trace_submission_data *u_trace_submission_data);
+   /* fence_ctx_id: the KGSL context that produced fence (other backends
+    * ignore it).
+    */
    VkResult (*queue_wait_fence)(struct tu_queue *queue, uint32_t fence,
-                                uint64_t timeout_ns);
+                                uint32_t fence_ctx_id, uint64_t timeout_ns);
    VkResult (*sparse_vma_init)(struct tu_device *dev,
                                struct vk_object_base *base,
                                struct tu_sparse_vma *out_vma,
@@ -338,6 +341,6 @@ tu_queue_submit(struct tu_queue *queue, void *submit,
 
 VkResult
 tu_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
-                    uint64_t timeout_ns);
+                    uint32_t fence_ctx_id, uint64_t timeout_ns);
 
 #endif /* TU_DRM_H */

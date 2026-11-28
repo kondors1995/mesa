@@ -446,7 +446,7 @@ out:
 
 static VkResult
 virtio_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
-                        uint64_t timeout_ns)
+                        UNUSED uint32_t fence_ctx_id, uint64_t timeout_ns)
 {
    MESA_TRACE_FUNC();
    return tu_wait_fence(queue->device, queue->msm_queue_id, fence,

@@ -37,8 +37,13 @@ struct tu_queue
 
    unsigned render_pass_idx;
 
-   int fence;           /* timestamp/fence of the last queue submission */
-   uint32_t fence_ctx_id; /* kgsl context that produced fence */
+   /* Timestamp/fence of the last queue submission and, on kgsl, the context
+    * that produced it. kgsl writes and reads the pair only with
+    * device->submit_mutex held; code that waits on a fence without the lock
+    * (u_trace) copies both under the lock first.
+    */
+   int fence;
+   uint32_t fence_ctx_id;
 };
 VK_DEFINE_HANDLE_CASTS(tu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
 

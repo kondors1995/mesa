@@ -89,6 +89,7 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
 
    queue->msm_queue_id = req.drawctxt_id;
    queue->secure_msm_queue_id = 0;
+   queue->fence_ctx_id = queue->msm_queue_id;
 
    if (queue->vk.flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT) {
       struct kgsl_drawctxt_create sec_req = {
@@ -1020,17 +1021,15 @@ wait_timestamp_safe(struct tu_device *device, unsigned int context_id, unsigned 
 
 static VkResult
 kgsl_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
-                      uint64_t timeout_ns)
+                      uint32_t fence_ctx_id, uint64_t timeout_ns)
 {
    uint64_t abs_timeout_ns = os_time_get_absolute_timeout(timeout_ns);
-   /* shortcut: assumes fence came from the last submit (true for all
-    * callers but u_trace, which may wait on an older fence); store the ctx
-    * per fence if mixed protected/normal u_trace waits ever matter.
-    */
-   uint32_t ctx_id =
-      queue->fence >= 0 ? queue->fence_ctx_id : queue->msm_queue_id;
 
-   return wait_timestamp_safe(queue->device, ctx_id, fence, abs_timeout_ns);
+   /* Secure and normal contexts count timestamps separately, so the caller
+    * passes the context recorded with the fence.
+    */
+   return wait_timestamp_safe(queue->device, fence_ctx_id, fence,
+                              abs_timeout_ns);
 }
 
 static VkResult

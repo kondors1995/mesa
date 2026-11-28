@@ -2463,7 +2463,7 @@ tu_trace_read_ts(struct u_trace_context *utctx,
    /* Only need to stall on results for the first entry: */
    if (offset_B == 0) {
       tu_queue_wait_fence(submission_data->queue, submission_data->fence,
-                          1000000000);
+                          submission_data->fence_ctx_id, 1000000000);
    }
 
    uint64_t *ts = reinterpret_cast<uint64_t *>(
