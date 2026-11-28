@@ -43,6 +43,7 @@
 #include "tu_query_pool.h"
 #include "tu_queue.h"
 #include "tu_rmv.h"
+#include "tu_subsampled_image.h"
 #include "tu_tracepoints.h"
 #include "tu_wsi.h"
 
@@ -807,7 +808,11 @@ tu_get_features(struct tu_physical_device *pdevice,
    features->fragmentDensityMap = !is_a5xx;
    features->fragmentDensityMapDynamic = false;
 
-   /* VK_EXT_fragment_density_map2 */
+   /* VK_EXT_fragment_density_map2: the density map is always read on the
+    * host, at vkCmdEndRenderPass rather than at vkEndCommandBuffer as the
+    * deferred mode allows, so host writes to a deferred map between the two
+    * are missed.
+    */
    features->fragmentDensityMapDeferred = !is_a5xx;
    features->fragmentDensityMapNonSubsampledImages = !is_a5xx;
 
@@ -1589,7 +1594,10 @@ tu_get_properties(struct tu_physical_device *pdevice,
    /* VK_EXT_fragment_density_map2 */
    props->subsampledLoads = false;
    props->subsampledCoarseReconstructionEarlyAccess = false;
-   props->maxSubsampledArrayLayers = MAX_VIEWS;
+   props->maxSubsampledArrayLayers = TU_SUBSAMPLED_MAX_LAYERS;
+   /* Well below MAX_SET_SIZE / 192, the 3 descriptors a subsampled combined
+    * image sampler takes (see descriptor_size()).
+    */
    props->maxDescriptorSetSubsampledSamplers = 524288;
 
    /* VK_KHR_maintenance5 */

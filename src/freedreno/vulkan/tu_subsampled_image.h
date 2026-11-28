@@ -22,12 +22,8 @@
 /* The maximum number of layers a view of a subsampled image can have.
  *
  * There is one metadata structure per layer, and the view uses a UBO for the
- * metadata, so this is bounded by the maximum UBO size.
- *
- * TODO: When we implement fdm2, we should expose this as
- * maxSubsampledArrayLayers. The Vulkan spec says that the minimum value for
- * maxSubsampledArrayLayers is 2, so users can only rely on 2 layers even
- * though we support more.
+ * metadata, so this is bounded by the maximum UBO size. Exposed as
+ * maxSubsampledArrayLayers.
  */
 #define TU_SUBSAMPLED_MAX_LAYERS 6
 
