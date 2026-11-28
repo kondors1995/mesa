@@ -692,6 +692,7 @@ struct tu_u_trace_submission_data
     */
    struct tu_queue *queue;
    uint32_t fence;
+   uint32_t fence_ctx_id; /* kgsl context that produced fence */
 
    uint32_t cmd_buffer_count;
    uint32_t last_buffer_with_tracepoints;

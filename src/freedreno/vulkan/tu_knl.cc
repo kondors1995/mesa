@@ -273,9 +273,10 @@ tu_device_get_suspend_count(struct tu_device *dev,
 
 VkResult
 tu_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
-                    uint64_t timeout_ns)
+                    uint32_t fence_ctx_id, uint64_t timeout_ns)
 {
    return queue->device->instance->knl->queue_wait_fence(queue, fence,
+                                                         fence_ctx_id,
                                                          timeout_ns);
 }
 

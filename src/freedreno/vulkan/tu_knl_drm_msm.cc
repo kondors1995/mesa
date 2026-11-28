@@ -267,7 +267,7 @@ tu_wait_fence(struct tu_device *dev,
 
 static VkResult
 msm_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
-                     uint64_t timeout_ns)
+                     UNUSED uint32_t fence_ctx_id, uint64_t timeout_ns)
 {
    return tu_wait_fence(queue->device, queue->msm_queue_id, fence,
                         timeout_ns);

@@ -542,7 +542,8 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
       struct fd_rd_output *rd_output = &device->rd_output;
 
       if (FD_RD_DUMP(FULL)) {
-         VkResult result = tu_queue_wait_fence(queue, queue->fence, ~0);
+         VkResult result = tu_queue_wait_fence(queue, queue->fence,
+                                                queue->fence_ctx_id, ~0);
          if (result != VK_SUCCESS) {
             mesa_loge("FD_RD_DUMP_FULL: wait on previous submission for device %u and queue %d failed: %u",
                       device->device_idx, queue->msm_queue_id, 0);
@@ -609,6 +610,7 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
       u_trace_submission_data->submission_id = device->submit_count;
       u_trace_submission_data->queue = queue;
       u_trace_submission_data->fence = queue->fence;
+      u_trace_submission_data->fence_ctx_id = queue->fence_ctx_id;
 
       for (uint32_t i = 0; i < u_trace_submission_data->cmd_buffer_count; i++) {
          bool free_data =
