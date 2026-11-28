@@ -653,34 +653,56 @@ kgsl_sparse_vma_init(struct tu_device *dev,
     * mmapped), so a replayable sparse VMA can't be placed at a chosen
     * address. Capture just uses the address KGSL picks.
     *
-    * shortcut: on replay, keep allocating same-sized VBOs (holding the
-    * misses) until KGSL hands out the captured address, which works when
-    * that range is free again and lower ranges are taken by at most a few
-    * holes; otherwise fail with VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS.
-    * Needs a KGSL VBO address hint to do better.
+    * shortcut: on replay, steer KGSL's allocator instead. For the 64-bit
+    * non-SVM range it hands out the address right above the highest live
+    * allocation and only rewinds when that one is freed, so a miss must be
+    * held, not freed, or the retry gets the same address back. When a try
+    * lands below the captured address, hold it plus one VA-only VBO that
+    * fills the gap up to the captured address and try again; when it lands
+    * above, no retry can go lower, so fail at once. This replays when the
+    * captured range is above everything allocated so far (or is the freed
+    * topmost range), at a cost of at most 2 * TU_REPLAY_TRIES held ranges
+    * during the call; otherwise vkCreateBuffer fails with
+    * VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS, which the spec allows. Needs
+    * a KGSL VBO address hint to do better.
     */
-   struct tu_bo *misses[8];
-   unsigned miss_count = 0;
+#define TU_REPLAY_TRIES 4
+   struct tu_bo *held[2 * TU_REPLAY_TRIES];
+   unsigned held_count = 0;
    struct tu_bo *bo = NULL;
    VkResult result;
 
-   while (true) {
+   for (unsigned try_i = 0;; try_i++) {
       result = kgsl_sparse_vma_alloc_bo(dev, base, size, kgsl_flags, &bo);
       if (result != VK_SUCCESS || !client_iova || bo->iova == client_iova)
          break;
 
-      if (miss_count == ARRAY_SIZE(misses)) {
-         kgsl_sparse_vma_free_bo(dev, bo);
+      uint64_t end = bo->iova + bo->size;
+      held[held_count++] = bo;
+      if (bo->iova > client_iova || end > client_iova ||
+          try_i + 1 == TU_REPLAY_TRIES) {
          result = vk_errorf(dev, VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS,
-                            "KGSL did not place the sparse VMA at 0x%" PRIx64,
-                            client_iova);
+                            "KGSL did not place the sparse VMA at 0x%" PRIx64
+                            " (got 0x%" PRIx64 ")", client_iova, bo->iova);
          break;
       }
-      misses[miss_count++] = bo;
+
+      if (end < client_iova) {
+         struct tu_bo *pad;
+         result = kgsl_sparse_vma_alloc_bo(dev, base, client_iova - end,
+                                           KGSL_MEMFLAGS_VBO |
+                                           KGSL_MEMFLAGS_VBO_NO_MAP_ZERO,
+                                           &pad);
+         if (result != VK_SUCCESS) {
+            result = VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS;
+            break;
+         }
+         held[held_count++] = pad;
+      }
    }
 
-   for (unsigned i = 0; i < miss_count; i++)
-      kgsl_sparse_vma_free_bo(dev, misses[i]);
+   while (held_count)
+      kgsl_sparse_vma_free_bo(dev, held[--held_count]);
 
    if (result != VK_SUCCESS)
       return result;
