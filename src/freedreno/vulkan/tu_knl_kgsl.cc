@@ -1715,13 +1715,36 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
    if (submit->bind_cmds.size != 0)
       kgsl_bind_finalize(submit);
 
-   const struct kgsl_syncobj *wait_semaphores[wait_count];
+   /* Binds always go to the normal context. */
+   uint32_t submit_ctx_id =
+      (queue->secure_msm_queue_id && queue->last_submit_protected &&
+       submit->bind_cmds.size == 0)
+         ? queue->secure_msm_queue_id
+         : queue->msm_queue_id;
+
+   const struct kgsl_syncobj *wait_semaphores[wait_count + 1];
+   uint32_t wait_sem_count = wait_count;
    for (uint32_t i = 0; i < wait_count; i++) {
       wait_semaphores[i] = &container_of(waits[i].sync, struct vk_kgsl_syncobj, vk)->syncobj;
    }
 
+   /* Protected and normal submits go to two KGSL contexts, which the kernel
+    * doesn't order against each other. Wait for the other context's last
+    * submit when switching, so the queue stays in submission order and
+    * fences, semaphores and idle waits on the newest submit cover older
+    * ones from the other context.
+    */
+   struct kgsl_syncobj other_ctx_sync = {
+      .state = KGSL_SYNCOBJ_STATE_TS,
+      .queue = queue,
+      .context_id = queue->fence_ctx_id,
+      .timestamp = (uint32_t) queue->fence,
+   };
+   if (queue->fence >= 0 && queue->fence_ctx_id != submit_ctx_id)
+      wait_semaphores[wait_sem_count++] = &other_ctx_sync;
+
    struct kgsl_syncobj wait_sync;
-   result = kgsl_syncobj_merge(queue->device, wait_semaphores, wait_count, &wait_sync);
+   result = kgsl_syncobj_merge(queue->device, wait_semaphores, wait_sem_count, &wait_sync);
    if (result != VK_SUCCESS)
       return result;
    assert(wait_sync.state != KGSL_SYNCOBJ_STATE_UNSIGNALED); // Would wait forever
@@ -1791,11 +1814,6 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
    uint32_t timestamp = 0;
    uint64_t gpu_offset = 0;
 
-   uint32_t submit_ctx_id =
-      (queue->secure_msm_queue_id && queue->last_submit_protected)
-         ? queue->secure_msm_queue_id
-         : queue->msm_queue_id;
-
    if (submit->bind_cmds.size == 0) {
       struct kgsl_gpu_command req = {
          .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST,
@@ -1853,7 +1871,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
             .synclist = reinterpret_cast<uintptr_t>(&sync),
             .syncsize = sizeof(sync),
             .numsyncs = do_sync ? 1 : 0,
-            .context_id = queue->msm_queue_id,
+            .context_id = submit_ctx_id,
          };
          ret = safe_ioctl(queue->device->physical_device->local_fd,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
