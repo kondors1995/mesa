@@ -291,6 +291,18 @@ lower_rp_transform_fs_instr(nir_builder *b, nir_instr *instr, UNUSED void *data)
 
    if (instr->type == nir_instr_type_intrinsic) {
       nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
+      /* This runs at the start of tu_lower_nir(), after
+       * nir_lower_system_values but before nir_lower_io and
+       * ir3_nir_lower_load_sample_pos, so positions and offsets only exist
+       * in the forms handled below. The lowered forms would not be safe to
+       * map here (load_sample_pos_from_id also feeds interpolateAtSample
+       * offsets), so catch the pass being moved later.
+       */
+      assert(intrin->intrinsic != nir_intrinsic_load_sample_pos_from_id &&
+             intrin->intrinsic != nir_intrinsic_load_barycentric_at_offset &&
+             intrin->intrinsic != nir_intrinsic_load_barycentric_at_sample &&
+             intrin->intrinsic != nir_intrinsic_load_frag_coord_xy &&
+             intrin->intrinsic != nir_intrinsic_load_pixel_coord);
       if (intrin->intrinsic == nir_intrinsic_load_frag_coord) {
          nir_def *fc = &intrin->def;
          nir_def *fx = nir_channel(b, fc, 0);
