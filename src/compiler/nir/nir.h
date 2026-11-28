@@ -6719,6 +6719,13 @@ typedef struct nir_lower_idiv_options {
     * division lowering
     */
    bool allow_fp16;
+
+   /* Whether nir_op_frcp may return up to 3 ulp more than the correctly
+    * rounded reciprocal (Adreno). The 32-bit lowering then uses a smaller
+    * fixed-point scale for its initial reciprocal estimate, which keeps the
+    * estimate from overshooting 2^32 / denom.
+    */
+   bool frcp_may_be_high;
 } nir_lower_idiv_options;
 
 bool nir_lower_idiv(nir_shader *shader, const nir_lower_idiv_options *options);
