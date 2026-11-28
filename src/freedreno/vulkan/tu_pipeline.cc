@@ -19,6 +19,7 @@
 #include "vk_nir.h"
 #include "vk_pipeline.h"
 #include "vk_render_pass.h"
+#include "vk_blend.h"
 #include "vk_util.h"
 
 #include "common/freedreno_guardband.h"
@@ -308,6 +309,50 @@ tu_logic_op_reads_dst(VkLogicOp op)
    default:
       return true;
    }
+}
+
+static bool
+tu_blend_op_is_advanced(VkBlendOp op)
+{
+   return op >= VK_BLEND_OP_ZERO_EXT && op <= VK_BLEND_OP_BLUE_EXT;
+}
+
+/* VK_EXT_blend_operation_advanced: set the FS key from the merged state when
+ * color attachment 0 uses an advanced op. The op can't come from
+ * vkCmdSetColorBlendEquationEXT, and extendedDynamicState3ColorBlendAdvanced
+ * is not supported. The dynamic bitset is not checked: the common code zeroes
+ * the blend equation and enable when they are dynamic, while Turnip also marks
+ * state it has already emitted as dynamic (see emit_pipeline_state).
+ *
+ * shortcut: a dynamic blend enable leaves advanced blending off, the sample
+ * count comes from rasterizationSamples (dynamic means 1), so
+ * multisampled-render-to-single-sampled and dynamic samples fetch the
+ * destination with the wrong kind of load; the blend tests use none of them.
+ */
+static void
+tu_shader_key_advanced_blend(struct tu_shader_key *key,
+                             const struct tu_pipeline_builder *builder)
+{
+   const struct vk_graphics_pipeline_state *gs = &builder->graphics_state;
+
+   key->adv_blend_mode = 0;
+   key->adv_blend_ms = false;
+   key->adv_blend_format = 0;
+
+   if (!builder->device->vk.enabled_extensions.EXT_blend_operation_advanced ||
+       !gs->cb || !gs->rp || gs->cb->attachment_count < 1)
+      return;
+
+   const struct vk_color_blend_attachment_state *att = &gs->cb->attachments[0];
+   if (!att->blend_enable || !tu_blend_op_is_advanced(att->color_blend_op) ||
+       gs->rp->color_attachment_formats[0] == VK_FORMAT_UNDEFINED)
+      return;
+
+   static_assert(PIPE_FORMAT_COUNT <= (1 << 10), "adv_blend_format is 10 bits");
+   key->adv_blend_mode = vk_advanced_blend_op_to_pipe(att->color_blend_op);
+   key->adv_blend_format =
+      vk_format_to_pipe_format(gs->rp->color_attachment_formats[0]);
+   key->adv_blend_ms = gs->ms && gs->ms->rasterization_samples > 1;
 }
 
 static bool
@@ -1782,9 +1827,16 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
       builder->create_flags &
       VK_PIPELINE_CREATE_2_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
 
+   /* A fragment shader library is compiled without the blend state, so keep
+    * its NIR for the VK_EXT_blend_operation_advanced recompile at link time.
+    */
    bool retain_nir =
-      builder->create_flags &
-      VK_PIPELINE_CREATE_2_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT;
+      (builder->create_flags &
+       VK_PIPELINE_CREATE_2_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT) ||
+      (builder->device->vk.enabled_extensions.EXT_blend_operation_advanced &&
+       (builder->state & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) &&
+       !(builder->state &
+         VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT));
 
    int64_t pipeline_start = os_time_get_nano();
 
@@ -1929,6 +1981,40 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
       }
    }
 
+   /* Linking a fragment shader library: its FS was compiled without the
+    * fragment output state, so redo it from the retained NIR when that state
+    * turns on VK_EXT_blend_operation_advanced.
+    *
+    * shortcut: a library that holds both the pre-rasterization and fragment
+    * shaders brings its own program state and is not recompiled.
+    */
+   if (!(builder->state & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
+      for (unsigned i = 0; i < builder->num_libraries; i++) {
+         struct tu_graphics_lib_pipeline *library = builder->libraries[i];
+         if (!(library->state &
+               VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT))
+            continue;
+
+         const struct tu_shader_key *lib_key =
+            &library->shaders[MESA_SHADER_FRAGMENT].key;
+         struct tu_shader_key key =
+            nir[MESA_SHADER_FRAGMENT] ? keys[MESA_SHADER_FRAGMENT] : *lib_key;
+         tu_shader_key_advanced_blend(&key, builder);
+
+         if (nir[MESA_SHADER_FRAGMENT]) {
+            keys[MESA_SHADER_FRAGMENT] = key;
+         } else if (library->shaders[MESA_SHADER_FRAGMENT].nir &&
+                    (key.adv_blend_mode != lib_key->adv_blend_mode ||
+                     key.adv_blend_ms != lib_key->adv_blend_ms ||
+                     key.adv_blend_format != lib_key->adv_blend_format)) {
+            nir[MESA_SHADER_FRAGMENT] = nir_shader_clone(
+               builder->mem_ctx, library->shaders[MESA_SHADER_FRAGMENT].nir);
+            keys[MESA_SHADER_FRAGMENT] = key;
+            must_compile = true;
+         }
+      }
+   }
+
    struct tu_nir_shaders *nir_shaders = NULL;
    if (!must_compile)
       goto done;
@@ -2000,6 +2086,8 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
        */
       keys[MESA_SHADER_FRAGMENT].force_sample_interp =
          !builder->rasterizer_discard && msaa_info && msaa_info->sampleShadingEnable;
+
+      tu_shader_key_advanced_blend(&keys[MESA_SHADER_FRAGMENT], builder);
    }
 
    unsigned char pipeline_blake3[BLAKE3_KEY_LEN];
@@ -2038,9 +2126,7 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
        * successful cache hit. If we only have a "partial" cache hit, then we
        * still need to recompile in order to get the NIR.
        */
-      if (cache_hit &&
-          (builder->create_flags &
-           VK_PIPELINE_CREATE_2_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT)) {
+      if (cache_hit && retain_nir) {
          bool nir_application_cache_hit = false;
          nir_shaders =
             tu_nir_cache_lookup(builder->cache, &nir_blake3,
@@ -3435,9 +3521,12 @@ tu6_emit_blend(struct tu_cs *cs,
 
       /* Logic op overrides any blending. Even when logic op is present, blending
        * should be kept disabled for any ops that don't read dst values or for
-       * attachments of float or sRGB formats.
+       * attachments of float or sRGB formats. Advanced blend ops are done in
+       * the FS.
        */
-      if ((att->blend_enable && !cb->logic_op_enable) || (rop_reads_dst && !is_float_or_srgb)) {
+      if ((att->blend_enable && !cb->logic_op_enable &&
+           !tu_blend_op_is_advanced(att->color_blend_op)) ||
+          (rop_reads_dst && !is_float_or_srgb)) {
          blend_enable_mask |= 1u << cal->color_map[i];
       }
    }
@@ -3481,13 +3570,15 @@ tu6_emit_blend(struct tu_cs *cs,
       num_remapped_rts = MAX2(num_remapped_rts, remapped_idx + 1);
       const struct vk_color_blend_attachment_state *att = &cb->attachments[i];
       if ((cb->color_write_enables & (1u << i)) && i < cb->attachment_count) {
-         const enum a3xx_rb_blend_opcode color_op = tu6_blend_op(att->color_blend_op);
+         const bool advanced = tu_blend_op_is_advanced(att->color_blend_op);
+         const enum a3xx_rb_blend_opcode color_op =
+            advanced ? BLEND_DST_PLUS_SRC : tu6_blend_op(att->color_blend_op);
          const enum adreno_rb_blend_factor src_color_factor =
             tu6_blend_factor(static_cast<VkBlendFactor>(att->src_color_blend_factor));
          const enum adreno_rb_blend_factor dst_color_factor =
             tu6_blend_factor(static_cast<VkBlendFactor>(att->dst_color_blend_factor));
          const enum a3xx_rb_blend_opcode alpha_op =
-            tu6_blend_op(att->alpha_blend_op);
+            advanced ? BLEND_DST_PLUS_SRC : tu6_blend_op(att->alpha_blend_op);
          const enum adreno_rb_blend_factor src_alpha_factor =
             tu6_blend_factor(static_cast<VkBlendFactor>(att->src_alpha_blend_factor));
          const enum adreno_rb_blend_factor dst_alpha_factor =
@@ -3499,7 +3590,8 @@ tu6_emit_blend(struct tu_cs *cs,
           * mask construction above, except for the dst-reading rop condition that doesn't
           * apply here.
           */
-         bool blend_enable = att->blend_enable && !cb->logic_op_enable;
+         bool blend_enable =
+            att->blend_enable && !cb->logic_op_enable && !advanced;
          bool logic_op_enable = cb->logic_op_enable && !is_float_or_srgb;
 
          tu_cs_emit_regs(cs,

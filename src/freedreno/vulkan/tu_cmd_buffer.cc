@@ -3056,19 +3056,51 @@ tu_emit_input_attachments(struct tu_cmd_buffer *cmd,
    if (CHIP == A5XX)
       return (struct tu_draw_state) {};
 
-   if (!subpass->input_count)
+   /* VK_EXT_blend_operation_advanced reads color attachment 0 from
+    * TU_ADV_BLEND_TEX_SLOT.
+    *
+    * shortcut: the slot is filled for every subpass with a color attachment
+    * once the extension is enabled (a pipeline bound later, possibly in a
+    * secondary, may need it), at the cost of a few unused descriptors. It
+    * holds color attachment 0 even when dynamic rendering remaps attachment
+    * locations, and stays empty when a subpass has more than
+    * TU_ADV_BLEND_TEX_SLOT / 2 input attachments.
+    */
+   uint32_t adv_att = VK_ATTACHMENT_UNUSED;
+   if (cmd->device->vk.enabled_extensions.EXT_blend_operation_advanced &&
+       subpass->color_count > 0 &&
+       subpass->input_count * 2 <= TU_ADV_BLEND_TEX_SLOT)
+      adv_att = subpass->color_attachments[0].attachment;
+
+   const uint32_t count = adv_att != VK_ATTACHMENT_UNUSED ?
+      TU_ADV_BLEND_TEX_SLOT + 1 : subpass->input_count * 2;
+
+   if (!count)
       return (struct tu_draw_state) {};
 
    struct tu_cs_memory texture;
-   VkResult result = tu_cs_alloc(&cmd->sub_cs, subpass->input_count * 2,
+   VkResult result = tu_cs_alloc(&cmd->sub_cs, count,
                                  FDL6_TEX_CONST_DWORDS, &texture);
    if (result != VK_SUCCESS) {
       vk_command_buffer_set_error(&cmd->vk, result);
       return (struct tu_draw_state) {};
    }
 
-   for (unsigned i = 0; i < subpass->input_count * 2; i++) {
-      uint32_t a = subpass->input_attachments[i / 2].attachment;
+   for (unsigned i = 0; i < count; i++) {
+      uint32_t a;
+      bool patch_input_gmem;
+      if (i == TU_ADV_BLEND_TEX_SLOT) {
+         a = adv_att;
+         patch_input_gmem = cmd->state.pass->attachments[a].gmem;
+      } else if (i < subpass->input_count * 2) {
+         a = subpass->input_attachments[i / 2].attachment;
+         patch_input_gmem = a != VK_ATTACHMENT_UNUSED &&
+                            subpass->input_attachments[i / 2].patch_input_gmem;
+      } else {
+         memset(&texture.map[i * FDL6_TEX_CONST_DWORDS], 0,
+                FDL6_TEX_CONST_DWORDS * 4);
+         continue;
+      }
       if (a == VK_ATTACHMENT_UNUSED)
          continue;
 
@@ -3125,7 +3157,7 @@ tu_emit_input_attachments(struct tu_cmd_buffer *cmd,
          gmem_offset = att->gmem_offset_stencil[cmd->state.gmem_layout];
       }
 
-      if (!gmem || !subpass->input_attachments[i / 2].patch_input_gmem ||
+      if (!gmem || !patch_input_gmem ||
           /* Skip GMEM patching when tiling is impossible as we may get
            * assertion failures from register packing below.
            */
@@ -3190,12 +3222,12 @@ tu_emit_input_attachments(struct tu_cmd_buffer *cmd,
                   CP_LOAD_STATE6_0_STATE_TYPE(ST6_CONSTANTS) |
                   CP_LOAD_STATE6_0_STATE_SRC(SS6_INDIRECT) |
                   CP_LOAD_STATE6_0_STATE_BLOCK(SB6_FS_TEX) |
-                  CP_LOAD_STATE6_0_NUM_UNIT(subpass->input_count * 2));
+                  CP_LOAD_STATE6_0_NUM_UNIT(count));
    tu_cs_emit_qw(&cs, texture.iova);
 
    tu_cs_emit_regs(&cs, A6XX_SP_PS_TEXMEMOBJ_BASE(.qword = texture.iova));
 
-   tu_cs_emit_regs(&cs, A6XX_SP_PS_TSIZE(subpass->input_count * 2));
+   tu_cs_emit_regs(&cs, A6XX_SP_PS_TSIZE(count));
 
    assert(cs.cur == cs.end); /* validate draw state size */
 
@@ -4780,6 +4812,9 @@ tu_BeginCommandBuffer(VkCommandBuffer commandBuffer,
    VkResult result = tu_cmd_buffer_begin(cmd_buffer, pBeginInfo);
    if (result != VK_SUCCESS)
       return result;
+
+   /* A secondary may continue a render pass with pending load ops or clears. */
+   cmd_buffer->state.adv_blend_dst_dirty = true;
 
    /* setup initial configuration into command buffer */
    if (cmd_buffer->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
@@ -6576,6 +6611,15 @@ vk2tu_access(VkAccessFlags2 flags, VkAccessFlags3KHR flags2,
        mask |= TU_ACCESS_UCHE_READ_GMEM;
    }
 
+   /* VK_EXT_blend_operation_advanced reads the destination in the FS like an
+    * input attachment.
+    */
+   if (gfx_read_access(flags, stages,
+                       VK_ACCESS_2_COLOR_ATTACHMENT_READ_NONCOHERENT_BIT_EXT,
+                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)) {
+       mask |= TU_ACCESS_UCHE_READ_GMEM;
+   }
+
    if (gfx_read_access(flags, stages,
                        VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT,
                        SHADER_STAGES)) {
@@ -7062,6 +7106,8 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
             vk_command_buffer_set_error(&cmd->vk, result);
             break;
          }
+
+         cmd->state.adv_blend_dst_dirty |= secondary->state.adv_blend_dst_dirty;
 
          result = tu_cs_add_entries(&cmd->draw_epilogue_cs,
                &secondary->draw_epilogue_cs);
@@ -7762,6 +7808,8 @@ tu_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
       return;
    }
 
+   cmd->state.adv_blend_dst_dirty = true;
+
    VK_FROM_HANDLE(tu_render_pass, pass, pRenderPassBegin->renderPass);
    VK_FROM_HANDLE(tu_framebuffer, fb, pRenderPassBegin->framebuffer);
 
@@ -7953,6 +8001,7 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
    cmd->state.fdm_per_layer =
       pRenderingInfo->flags & VK_RENDERING_PER_LAYER_FRAGMENT_DENSITY_BIT_VALVE;
    cmd->state.blit_cache_cleaned = false;
+   cmd->state.adv_blend_dst_dirty = true;
 
    cmd->state.attachments = cmd->dynamic_attachments;
    cmd->state.clear_values = cmd->dynamic_clear_values;
@@ -8353,6 +8402,8 @@ tu_CmdNextSubpass2(VkCommandBuffer commandBuffer,
                                 pSubpassEndInfo);
       return;
    }
+
+   cmd->state.adv_blend_dst_dirty = true;
 
    const struct tu_subpass *subpass = cmd->state.subpass++;
    const struct tu_subpass *new_subpass = cmd->state.subpass;
@@ -9358,6 +9409,19 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
 
    if (cmd->state.dirty & TU_CMD_DIRTY_FS)
       tu_flush_dynamic_input_attachments<CHIP>(cmd);
+
+   /* The advanced blend destination is read in the FS, which must see load
+    * ops and vkCmdClearAttachments without an app barrier, as fixed-function
+    * blending would.
+    */
+   if (cmd->state.shaders[MESA_SHADER_FRAGMENT]->fs.advanced_blend &&
+       cmd->state.adv_blend_dst_dirty) {
+      tu_flush_for_access<CHIP>(&cmd->state.renderpass_cache,
+                                TU_ACCESS_CCU_COLOR_INCOHERENT_WRITE,
+                                TU_ACCESS_UCHE_READ_GMEM);
+      tu_feedback_invalidate<CHIP>(cmd);
+      cmd->state.adv_blend_dst_dirty = false;
+   }
 
    tu_emit_cache_flush_renderpass<CHIP>(cmd);
 

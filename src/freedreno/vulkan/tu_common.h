@@ -100,6 +100,12 @@
  */
 #define TU_DYN_INPUT_ATT_OFFSET 1
 
+/* VK_EXT_blend_operation_advanced: the FS reads color attachment 0 through
+ * this FS texture slot, placed right after the slots that input attachments
+ * can use (2 descriptors per attachment, MAX_RTS + 1 with dynamic rendering).
+ */
+#define TU_ADV_BLEND_TEX_SLOT (2 * (MAX_RTS + 1))
+
 #define SAMPLE_LOCATION_MIN 0.f
 #define SAMPLE_LOCATION_MAX 0.9375f
 

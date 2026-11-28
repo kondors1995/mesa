@@ -5526,6 +5526,9 @@ tu_CmdClearAttachments(VkCommandBuffer commandBuffer,
 
    if (rpt_rects && rpt_rects != rpt_rects_small)
       free(rpt_rects);
+
+   if (cmd->device->vk.enabled_extensions.EXT_blend_operation_advanced)
+      cmd->state.adv_blend_dst_dirty = true;
 }
 TU_GENX(tu_CmdClearAttachments);
 

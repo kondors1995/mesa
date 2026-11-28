@@ -29,6 +29,10 @@
 #include "util/blend.h"
 #include "util/format/u_formats.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* These structs encapsulates the blend state such that it can be lowered
  * cleanly
  */
@@ -79,5 +83,9 @@ nir_color_mask(nir_builder *b, nir_def *src, nir_def *dst, unsigned mask);
 
 bool nir_lower_blend(nir_shader *shader,
                      const nir_lower_blend_options *options);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

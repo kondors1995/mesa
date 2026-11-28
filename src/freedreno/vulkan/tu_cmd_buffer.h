@@ -636,6 +636,10 @@ struct tu_cmd_state
    bool raster_order_attachment_access;
    bool raster_order_attachment_access_valid;
    bool blit_cache_cleaned;
+   /* A load op or vkCmdClearAttachments may have written color since the last
+    * advanced blend flush.
+    */
+   bool adv_blend_dst_dirty;
    VkImageAspectFlags pipeline_feedback_loops;
    bool pipeline_writes_shading_rate;
    bool pipeline_reads_shading_rate;

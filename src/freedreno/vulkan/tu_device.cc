@@ -323,6 +323,8 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_4444_formats = true,
       .EXT_attachment_feedback_loop_dynamic_state = true,
       .EXT_attachment_feedback_loop_layout = true,
+      /* Done in the FS (tu_nir_lower_advanced_blend); only checked on A6xx. */
+      .EXT_blend_operation_advanced = device->info->chip == 6,
       .EXT_border_color_swizzle = true,
       .EXT_calibrated_timestamps = device->info->props.has_persistent_counter,
       .EXT_color_write_enable = true,
@@ -717,6 +719,11 @@ tu_get_features(struct tu_physical_device *pdevice,
 
    /* VK_EXT_attachment_feedback_loop_layout */
    features->attachmentFeedbackLoopLayout = true;
+
+   /* VK_EXT_blend_operation_advanced: the destination read needs a barrier
+    * between overlapping draws.
+    */
+   features->advancedBlendCoherentOperations = false;
 
    /* VK_EXT_border_color_swizzle */
    features->borderColorSwizzle = true;
@@ -1484,6 +1491,16 @@ tu_get_properties(struct tu_physical_device *pdevice,
    /* VK_KHR_vertex_attribute_divisor */
    props->maxVertexAttribDivisor = UINT32_MAX;
    props->supportsNonZeroFirstInstance = true;
+
+   /* VK_EXT_blend_operation_advanced: the same limits as Qualcomm's A6xx
+    * driver. The FS reads only color attachment 0.
+    */
+   props->advancedBlendMaxColorAttachments = 1;
+   props->advancedBlendIndependentBlend = false;
+   props->advancedBlendNonPremultipliedSrcColor = false;
+   props->advancedBlendNonPremultipliedDstColor = false;
+   props->advancedBlendCorrelatedOverlap = false;
+   props->advancedBlendAllOperations = false;
 
    /* VK_EXT_custom_border_color */
    props->maxCustomBorderColorSamplers = TU_BORDER_COLOR_COUNT;
