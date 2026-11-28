@@ -1011,8 +1011,13 @@ tu_get_physical_device_properties_1_1(struct tu_physical_device *pdevice,
    p->deviceLUIDValid = false;
 
    p->subgroupSize = tu_subgroup_size(pdevice);
+   /* The A6xx fragment subgroup lowering reports gl_SubgroupSize == 1, which
+    * contradicts subgroupSize/min/maxSubgroupSize (CTS subgroups.size_control
+    * fragment_* fail), so only advertise fragment where it is not emulated
+    * (A5xx) or when the real fiber id is available (below).
+    */
    p->subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT |
-                                VK_SHADER_STAGE_FRAGMENT_BIT;
+      (pdevice->info->chip == 5 ? VK_SHADER_STAGE_FRAGMENT_BIT : 0);
    if (pdevice->info->chip == 5) {
       p->subgroupSupportedOperations = VK_SUBGROUP_FEATURE_BASIC_BIT |
                                        VK_SUBGROUP_FEATURE_ROTATE_BIT_KHR |
