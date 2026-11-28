@@ -32,7 +32,12 @@ static nir_def *
 emit_udiv(nir_builder *bld, nir_def *numer, nir_def *denom, bool modulo)
 {
    nir_def *rcp = nir_frcp(bld, nir_u2f32(bld, denom));
-   rcp = nir_f2u32(bld, nir_fmul_imm(bld, rcp, 4294966784.0));
+   /* 0x1.fffff8p31 rather than 0x1.fffffcp31: the fixed-point estimate
+    * must not exceed 2^32 / denom or the Newton step below doubles it, and
+    * the smaller scale keeps that true when rcp is up to 2 ulp high (seen on
+    * Adreno, dEQP-VK.spirv_assembly.instruction.compute.integer_division.*).
+    */
+   rcp = nir_f2u32(bld, nir_fmul_imm(bld, rcp, 4294965248.0));
 
    nir_def *neg_rcp_times_denom =
       nir_imul(bld, rcp, nir_ineg(bld, denom));
