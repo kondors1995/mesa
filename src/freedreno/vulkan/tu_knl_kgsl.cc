@@ -613,35 +613,30 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
    safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
 }
 
+static void
+kgsl_sparse_vma_free_bo(struct tu_device *dev, struct tu_bo *bo)
+{
+   struct kgsl_gpuobj_free req = { .id = bo->gem_handle };
+
+   memset(bo, 0, sizeof(*bo));
+   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUOBJ_FREE, &req);
+}
+
 static VkResult
-kgsl_sparse_vma_init(struct tu_device *dev,
-                     struct vk_object_base *base,
-                     struct tu_sparse_vma *out_vma,
-                     uint64_t *out_iova,
-                     enum tu_sparse_vma_flags flags,
-                     uint64_t size, uint64_t align, uint64_t client_iova)
+kgsl_sparse_vma_alloc_bo(struct tu_device *dev, struct vk_object_base *base,
+                         uint64_t size, uint64_t flags, struct tu_bo **out_bo)
 {
    /* Note: we cannot use kgsl_gpumem_alloc_id because it only has a 32-bit
     * flags value. kgsl_gpuobj_alloc seems to be the only ioctl we can use.
     */
    struct kgsl_gpuobj_alloc req = {
       .size = size,
-      .flags = KGSL_MEMFLAGS_VBO,
+      .flags = flags,
       .va_len = 0, /* seems to be unused? */
    };
 
-   if (flags & TU_SPARSE_VMA_REPLAYABLE)
-      req.flags |= KGSL_MEMFLAGS_USE_CPU_MAP;
-
-   if (!(flags & TU_SPARSE_VMA_MAP_ZERO))
-      req.flags |= KGSL_MEMFLAGS_VBO_NO_MAP_ZERO;
-
-   req.flags |= kgsl_align_flag(align);
-
-   int ret;
-
-   ret = safe_ioctl(dev->physical_device->local_fd,
-                    IOCTL_KGSL_GPUOBJ_ALLOC, &req);
+   int ret = safe_ioctl(dev->physical_device->local_fd,
+                        IOCTL_KGSL_GPUOBJ_ALLOC, &req);
    if (ret) {
       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
                        "GPUOBJ_ALLOC failed (%s)", strerror(errno));
@@ -659,27 +654,74 @@ kgsl_sparse_vma_init(struct tu_device *dev,
       .base = base,
    };
 
-   if (flags & TU_SPARSE_VMA_REPLAYABLE) {
-      VkResult result = kgsl_bo_user_map(dev, bo, client_iova);
-      if (result != VK_SUCCESS)
-         return result;
-   } else {
-      /* For some cursed reason, the ioctl doesn't return the GPU address so
-       * we have to query it.
-       */
-      struct kgsl_gpumem_get_info info = {
-         .id = req.id,
-      };
+   /* For some cursed reason, the ioctl doesn't return the GPU address so
+    * we have to query it.
+    */
+   struct kgsl_gpumem_get_info info = {
+      .id = req.id,
+   };
 
-      ret = safe_ioctl(dev->physical_device->local_fd,
-                       IOCTL_KGSL_GPUMEM_GET_INFO, &info);
-      if (ret) {
-         return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
-                          "GPUMEM_GET_INFO failed (%s)", strerror(errno));
-      }
-
-      bo->iova = info.gpuaddr;
+   ret = safe_ioctl(dev->physical_device->local_fd,
+                    IOCTL_KGSL_GPUMEM_GET_INFO, &info);
+   if (ret) {
+      kgsl_sparse_vma_free_bo(dev, bo);
+      return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                       "GPUMEM_GET_INFO failed (%s)", strerror(errno));
    }
+
+   bo->iova = info.gpuaddr;
+   *out_bo = bo;
+   return VK_SUCCESS;
+}
+
+static VkResult
+kgsl_sparse_vma_init(struct tu_device *dev,
+                     struct vk_object_base *base,
+                     struct tu_sparse_vma *out_vma,
+                     uint64_t *out_iova,
+                     enum tu_sparse_vma_flags flags,
+                     uint64_t size, uint64_t align, uint64_t client_iova)
+{
+   uint64_t kgsl_flags = KGSL_MEMFLAGS_VBO | kgsl_align_flag(align);
+
+   if (!(flags & TU_SPARSE_VMA_MAP_ZERO))
+      kgsl_flags |= KGSL_MEMFLAGS_VBO_NO_MAP_ZERO;
+
+   /* KGSL rejects KGSL_MEMFLAGS_USE_CPU_MAP on VBOs (and VBOs can't be
+    * mmapped), so a replayable sparse VMA can't be placed at a chosen
+    * address. Capture just uses the address KGSL picks.
+    *
+    * shortcut: on replay, keep allocating same-sized VBOs (holding the
+    * misses) until KGSL hands out the captured address, which works when
+    * that range is free again and lower ranges are taken by at most a few
+    * holes; otherwise fail with VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS.
+    * Needs a KGSL VBO address hint to do better.
+    */
+   struct tu_bo *misses[8];
+   unsigned miss_count = 0;
+   struct tu_bo *bo = NULL;
+   VkResult result;
+
+   while (true) {
+      result = kgsl_sparse_vma_alloc_bo(dev, base, size, kgsl_flags, &bo);
+      if (result != VK_SUCCESS || !client_iova || bo->iova == client_iova)
+         break;
+
+      if (miss_count == ARRAY_SIZE(misses)) {
+         kgsl_sparse_vma_free_bo(dev, bo);
+         result = vk_errorf(dev, VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS,
+                            "KGSL did not place the sparse VMA at 0x%" PRIx64,
+                            client_iova);
+         break;
+      }
+      misses[miss_count++] = bo;
+   }
+
+   for (unsigned i = 0; i < miss_count; i++)
+      kgsl_sparse_vma_free_bo(dev, misses[i]);
+
+   if (result != VK_SUCCESS)
+      return result;
 
    out_vma->kgsl.virtual_bo = bo;
    *out_iova = bo->iova;
@@ -690,14 +732,8 @@ static void
 kgsl_sparse_vma_finish(struct tu_device *dev,
                        struct tu_sparse_vma *vma)
 {
-   struct kgsl_gpuobj_free req = {
-      .id = vma->kgsl.virtual_bo->gem_handle
-   };
-
-   /* Tell sparse array that entry is free */
-   memset(vma->kgsl.virtual_bo, 0, sizeof(*vma->kgsl.virtual_bo));
-
-   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUOBJ_FREE, &req);
+   /* Also tells the sparse array that the entry is free */
+   kgsl_sparse_vma_free_bo(dev, vma->kgsl.virtual_bo);
 }
 
 static VkResult
