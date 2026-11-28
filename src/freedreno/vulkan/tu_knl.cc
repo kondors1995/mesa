@@ -142,7 +142,19 @@ tu_bo_map(struct tu_device *dev, struct tu_bo *bo, void *placed_addr)
       /* The BO is already mapped, but with a different address. */
       return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "Cannot remap BO to a different address");
 
-   return dev->instance->knl->bo_map(dev, bo, placed_addr);
+   VkResult result = dev->instance->knl->bo_map(dev, bo, placed_addr);
+
+   /* shortcut: the kernel zeroes new pages through the cached linear map and
+    * only cleans them, so valid lines can sit in the CPU cache and be read
+    * instead of later GPU writes by an app that skips
+    * vkInvalidateMappedMemoryRanges. Dropping them once at map time hides
+    * that (prefetch can still refill a line); the app-side invalidate stays
+    * required by the spec.
+    */
+   if (result == VK_SUCCESS && bo->cached_non_coherent)
+      tu_bo_sync_cache(dev, bo, 0, VK_WHOLE_SIZE, TU_MEM_SYNC_CACHE_FROM_GPU);
+
+   return result;
 }
 
 VkResult
