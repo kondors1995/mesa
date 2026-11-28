@@ -29,15 +29,22 @@
 
 /* ported from LLVM's AMDGPUTargetLowering::LowerUDIVREM */
 static nir_def *
-emit_udiv(nir_builder *bld, nir_def *numer, nir_def *denom, bool modulo)
+emit_udiv(nir_builder *bld, nir_def *numer, nir_def *denom, bool modulo,
+          const nir_lower_idiv_options *options)
 {
    nir_def *rcp = nir_frcp(bld, nir_u2f32(bld, denom));
-   /* 0x1.fffff8p31 rather than 0x1.fffffcp31: the fixed-point estimate
-    * must not exceed 2^32 / denom or the Newton step below doubles it, and
-    * the smaller scale keeps that true when rcp is up to 2 ulp high (seen on
-    * Adreno, dEQP-VK.spirv_assembly.instruction.compute.integer_division.*).
+
+   /* The fixed-point estimate must not exceed 2^32 / denom, or the Newton
+    * step below wraps and the quotient comes out about twice too large,
+    * which the two refinement steps can't repair. 0x1.fffffcp31 only holds
+    * for a correctly rounded frcp: one ulp high already breaks e.g. 2 / 3.
+    * 0x1.fffff0p31 (2^32 - 2048) holds for an frcp up to 3 ulp high (the
+    * first miss in a CPU model of this sequence is 14 / 15 at 4 ulp), and
+    * any rcp that is low by a few ulp is still fixed by the Newton step.
     */
-   rcp = nir_f2u32(bld, nir_fmul_imm(bld, rcp, 4294965248.0));
+   const double scale =
+      options && options->frcp_may_be_high ? 4294965248.0 : 4294966784.0;
+   rcp = nir_f2u32(bld, nir_fmul_imm(bld, rcp, scale));
 
    nir_def *neg_rcp_times_denom =
       nir_imul(bld, rcp, nir_ineg(bld, denom));
@@ -132,7 +139,7 @@ emit_idiv(nir_builder *bld, nir_def *numer, nir_def *denom, nir_op op,
       nir_def *d_sign = nir_ilt_imm(bld, nir_ixor(bld, numer, denom), 0);
       nir_def *res = options->fp32_udiv_correction
                         ? emit_udiv_fp32(bld, lhs, rhs, false)
-                        : emit_udiv(bld, lhs, rhs, false);
+                        : emit_udiv(bld, lhs, rhs, false, options);
       return nir_bcsel(bld, d_sign, nir_ineg(bld, res), res);
    } else {
       nir_def *lh_sign = nir_ilt_imm(bld, numer, 0);
@@ -140,7 +147,7 @@ emit_idiv(nir_builder *bld, nir_def *numer, nir_def *denom, nir_op op,
 
       nir_def *res = options->fp32_udiv_correction
                         ? emit_udiv_fp32(bld, lhs, rhs, true)
-                        : emit_udiv(bld, lhs, rhs, true);
+                        : emit_udiv(bld, lhs, rhs, true, options);
       res = nir_bcsel(bld, lh_sign, nir_ineg(bld, res), res);
       if (op == nir_op_imod) {
          nir_def *cond = nir_ieq_imm(bld, res, 0);
@@ -207,7 +214,7 @@ lower_idiv(nir_builder *b, nir_instr *instr, void *_data)
    else if (alu->op == nir_op_udiv || alu->op == nir_op_umod)
       return options->fp32_udiv_correction
                 ? emit_udiv_fp32(b, numer, denom, alu->op == nir_op_umod)
-                : emit_udiv(b, numer, denom, alu->op == nir_op_umod);
+                : emit_udiv(b, numer, denom, alu->op == nir_op_umod, options);
    else
       return emit_idiv(b, numer, denom, alu->op, options);
 }
