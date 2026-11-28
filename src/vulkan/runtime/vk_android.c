@@ -1292,11 +1292,17 @@ get_ahb_buffer_format_properties2(
    case DRM_FORMAT_BGR565:
       external_format = VK_FORMAT_B5G6R5_UNORM_PACK16;
       break;
-   case DRM_FORMAT_ABGR1555:
+   case DRM_FORMAT_RGBA5551:
       external_format = VK_FORMAT_R5G5B5A1_UNORM_PACK16;
       break;
-   case DRM_FORMAT_ABGR4444:
+   case DRM_FORMAT_ABGR1555:
+      external_format = VK_FORMAT_A1B5G5R5_UNORM_PACK16;
+      break;
+   case DRM_FORMAT_RGBA4444:
       external_format = VK_FORMAT_R4G4B4A4_UNORM_PACK16;
+      break;
+   case DRM_FORMAT_ABGR4444:
+      external_format = VK_FORMAT_A4B4G4R4_UNORM_PACK16;
       break;
    case DRM_FORMAT_BGR888:
       external_format = VK_FORMAT_R8G8B8_UNORM;
