@@ -768,6 +768,15 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
       ubwc_enabled = false;
    }
 
+   /* shortcut: UBWC on P010 images the driver lays out itself gives wrong
+    * samples (CTS ycbcr.format.g10x6_b10x6r10x6_2plane_420_unorm_3pack16.
+    * *_optimal); imports with DRM_FORMAT_MOD_QCOM_COMPRESSED still force
+    * UBWC below. Revisit with the P010 UBWC layout.
+    */
+   if (ubwc_enabled &&
+       image->vk.format == VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16)
+      ubwc_enabled = false;
+
    if (TU_DEBUG(NOUBWC)) {
       ubwc_enabled = false;
    }
