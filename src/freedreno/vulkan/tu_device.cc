@@ -353,6 +353,7 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_filter_cubic = device->info->props.has_tex_filter_cubic,
       /* FDM uses CP_COND_REG_EXEC (A6XX+) */
       .EXT_fragment_density_map = !is_a5xx,
+      .EXT_fragment_density_map2 = !is_a5xx,
       .EXT_fragment_density_map_offset = !is_a5xx,
       .EXT_global_priority = true,
       .EXT_global_priority_query = true,
@@ -809,6 +810,9 @@ tu_get_features(struct tu_physical_device *pdevice,
    /* VK_EXT_fragment_density_map */
    features->fragmentDensityMap = !is_a5xx;
    features->fragmentDensityMapDynamic = false;
+
+   /* VK_EXT_fragment_density_map2 */
+   features->fragmentDensityMapDeferred = !is_a5xx;
    features->fragmentDensityMapNonSubsampledImages = !is_a5xx;
 
    /* VK_EXT_global_priority_query */
@@ -1585,6 +1589,12 @@ tu_get_properties(struct tu_physical_device *pdevice,
    props->minFragmentDensityTexelSize = (VkExtent2D) { MIN_FDM_TEXEL_SIZE, MIN_FDM_TEXEL_SIZE };
    props->maxFragmentDensityTexelSize = (VkExtent2D) { MAX_FDM_TEXEL_SIZE, MAX_FDM_TEXEL_SIZE };
    props->fragmentDensityInvocations = false;
+
+   /* VK_EXT_fragment_density_map2 */
+   props->subsampledLoads = false;
+   props->subsampledCoarseReconstructionEarlyAccess = false;
+   props->maxSubsampledArrayLayers = MAX_VIEWS;
+   props->maxDescriptorSetSubsampledSamplers = 524288;
 
    /* VK_KHR_maintenance5 */
    props->earlyFragmentMultisampleCoverageAfterSampleCounting = true;
