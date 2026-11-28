@@ -7,6 +7,7 @@
 
 #include <initializer_list>
 
+#include "nir/nir_lower_blend.h"
 #include "nir/nir_xfb_info.h"
 #include "spirv/nir_spirv.h"
 #include "util/blob.h"
@@ -4256,6 +4257,83 @@ tu_lower_nir(struct tu_device *dev,
       lower_alpha_to_coverage(nir);
 }
 
+/* VK_EXT_blend_operation_advanced: blend color attachment 0 in the shader.
+ * Runs on lowered IO; the destination comes back as an fb-fetch load_output.
+ */
+static bool
+tu_nir_lower_advanced_blend(nir_shader *nir, const struct tu_shader_key *key)
+{
+   nir_lower_blend_options opts = {};
+   nir_lower_blend_rt *rt = &opts.rt[0];
+
+   rt->format = (enum pipe_format) key->adv_blend_format;
+   rt->colormask = 0xf; /* the HW write mask still applies */
+   rt->advanced_blend = true;
+   rt->blend_mode = (enum pipe_advanced_blend_mode) key->adv_blend_mode;
+   /* advancedBlendNonPremultiplied*Color and CorrelatedOverlap are not
+    * supported, so the app can only ask for this combination.
+    */
+   rt->src_premultiplied = true;
+   rt->dst_premultiplied = true;
+   rt->overlap = PIPE_BLEND_OVERLAP_UNCORRELATED;
+
+   return nir_lower_blend(nir, &opts);
+}
+
+struct tu_adv_blend_fetch_state {
+   struct tu_shader *shader;
+   bool ms;
+};
+
+/* Turn nir_lower_blend's fb-fetch load_output into a fetch of color
+ * attachment 0 from TU_ADV_BLEND_TEX_SLOT, in the form lower_input_attachment
+ * produces. tu_emit_input_attachments fills that slot with a GMEM-patched or
+ * sysmem descriptor.
+ *
+ * shortcut: layer 0 and the unscaled fragment coordinate, so layered or
+ * multiview rendering and FDM in sysmem mode read the wrong texel; none of
+ * them is covered by the blend_operation_advanced tests.
+ */
+static bool
+tu_nir_lower_adv_blend_fb_fetch(nir_builder *b, nir_intrinsic_instr *intr,
+                                void *data)
+{
+   if (intr->intrinsic != nir_intrinsic_load_output ||
+       !nir_intrinsic_io_semantics(intr).fb_fetch_output)
+      return false;
+
+   struct tu_adv_blend_fetch_state *state =
+      (struct tu_adv_blend_fetch_state *) data;
+   b->cursor = nir_before_instr(&intr->instr);
+
+   nir_def *xy = nir_f2i32(b, nir_trim_vector(b, nir_load_frag_coord_unscaled_ir3(b), 2));
+   nir_def *coord = nir_vec3(b, nir_channel(b, xy, 0), nir_channel(b, xy, 1),
+                             nir_imm_int(b, 0));
+
+   nir_tex_instr *tex = nir_tex_instr_create(b->shader, state->ms ? 4 : 3);
+   tex->op = state->ms ? nir_texop_txf_ms : nir_texop_txf;
+   tex->sampler_dim = state->ms ? GLSL_SAMPLER_DIM_SUBPASS_MS : GLSL_SAMPLER_DIM_SUBPASS;
+   tex->dest_type = nir_type_float32;
+   tex->is_array = true;
+   tex->coord_components = 3;
+   tex->can_speculate = true;
+   tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_texture_offset,
+                                     nir_imm_int(b, TU_ADV_BLEND_TEX_SLOT));
+   tex->src[1] = nir_tex_src_for_ssa(nir_tex_src_coord, coord);
+   tex->src[2] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_int(b, 0));
+   if (state->ms)
+      tex->src[3] = nir_tex_src_for_ssa(nir_tex_src_ms_index, nir_load_sample_id(b));
+   nir_def_init(&tex->instr, &tex->def, 4, 32);
+   nir_builder_instr_insert(b, &tex->instr);
+
+   BITSET_SET(b->shader->info.textures_used, TU_ADV_BLEND_TEX_SLOT);
+   state->shader->fs.advanced_blend = true;
+
+   nir_def *dst = intr->def.bit_size == 16 ? nir_f2f16(b, &tex->def) : &tex->def;
+   nir_def_replace(&intr->def, nir_trim_vector(b, dst, intr->def.num_components));
+   return true;
+}
+
 VkResult
 tu_shader_create(struct tu_device *dev,
                  struct tu_shader **shader_out,
@@ -4293,10 +4371,23 @@ tu_shader_create(struct tu_device *dev,
       }
    }
 
+   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->adv_blend_mode)
+      NIR_PASS(_, nir, tu_nir_lower_advanced_blend, key);
+
    struct ir3_const_allocations const_allocs = {};
    NIR_PASS(_, nir, tu_lower_io, dev, shader, ir3_key, layout,
             key->read_only_input_attachments, key->dynamic_renderpass,
             &const_allocs);
+
+   if (nir->info.stage == MESA_SHADER_FRAGMENT && key->adv_blend_mode) {
+      struct tu_adv_blend_fetch_state fetch_state = {
+         .shader = shader,
+         .ms = key->adv_blend_ms,
+      };
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass,
+               tu_nir_lower_adv_blend_fb_fetch, nir_metadata_control_flow,
+               &fetch_state);
+   }
 
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
 

@@ -167,6 +167,11 @@ struct tu_shader
           * dynamic rendering.
           */
          bool read_only_input_attachments;
+
+         /* VK_EXT_blend_operation_advanced: reads color attachment 0 from
+          * TU_ADV_BLEND_TEX_SLOT.
+          */
+         bool advanced_blend;
       } fs;
    };
 };
@@ -187,7 +192,14 @@ struct tu_shader_key {
    bool custom_resolve : 1;
    bool emulate_alpha_to_coverage : 1;
    bool rp_transform : 1; /* VK_QCOM_render_pass_transform */
-   uint32_t padding : 22;
+   /* VK_EXT_blend_operation_advanced on color attachment 0: the
+    * pipe_advanced_blend_mode (0 = off), whether the attachment is
+    * multisampled, and its format.
+    */
+   unsigned adv_blend_mode : 6;
+   bool adv_blend_ms : 1;
+   unsigned adv_blend_format : 10; /* enum pipe_format */
+   uint32_t padding : 5;
 
    enum ir3_wavesize_option api_wavesize, real_wavesize;
 
