@@ -407,6 +407,15 @@ ubwc_possible(struct tu_device *device,
        format == VK_FORMAT_S8_UINT)
       return false;
 
+   /* shortcut: UBWC on P010 images the driver lays out itself gives wrong
+    * samples (CTS ycbcr.format.g10x6_b10x6r10x6_2plane_420_unorm_3pack16.
+    * *_optimal), so don't create or advertise it. Imports with
+    * DRM_FORMAT_MOD_QCOM_COMPRESSED (gralloc P010 UBWC) still force UBWC in
+    * tu_image_init(). Revisit with the P010 UBWC layout.
+    */
+   if (format == VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16)
+      return false;
+
    /* In copy_format, we treat snorm as unorm to avoid clamping.  But snorm
     * and unorm are UBWC incompatible for special values such as all 0's or
     * all 1's prior to a740.  Disable UBWC for snorm.
@@ -767,15 +776,6 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
       perf_debug(device, "Disabling UBWC on MSAA Z24/Z16 resource");
       ubwc_enabled = false;
    }
-
-   /* shortcut: UBWC on P010 images the driver lays out itself gives wrong
-    * samples (CTS ycbcr.format.g10x6_b10x6r10x6_2plane_420_unorm_3pack16.
-    * *_optimal); imports with DRM_FORMAT_MOD_QCOM_COMPRESSED still force
-    * UBWC below. Revisit with the P010 UBWC layout.
-    */
-   if (ubwc_enabled &&
-       image->vk.format == VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16)
-      ubwc_enabled = false;
 
    if (TU_DEBUG(NOUBWC)) {
       ubwc_enabled = false;
