@@ -987,10 +987,12 @@ kgsl_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
                       uint64_t timeout_ns)
 {
    uint64_t abs_timeout_ns = os_time_get_absolute_timeout(timeout_ns);
+   /* shortcut: assumes fence came from the last submit (true for all
+    * callers but u_trace, which may wait on an older fence); store the ctx
+    * per fence if mixed protected/normal u_trace waits ever matter.
+    */
    uint32_t ctx_id =
-      (queue->secure_msm_queue_id && queue->last_submit_protected)
-         ? queue->secure_msm_queue_id
-         : queue->msm_queue_id;
+      queue->fence >= 0 ? queue->fence_ctx_id : queue->msm_queue_id;
 
    return wait_timestamp_safe(queue->device, ctx_id, fence, abs_timeout_ns);
 }
@@ -1611,14 +1613,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       struct kgsl_syncobj last_submit_sync;
       if (queue->fence >= 0) {
-         uint32_t last_ctx_id =
-            (queue->secure_msm_queue_id && queue->last_submit_protected)
-               ? queue->secure_msm_queue_id
-               : queue->msm_queue_id;
          last_submit_sync = (struct kgsl_syncobj) {
             .state = KGSL_SYNCOBJ_STATE_TS,
             .queue = queue,
-            .context_id = last_ctx_id,
+            .context_id = queue->fence_ctx_id,
             .timestamp = queue->fence,
          };
       } else
@@ -1866,6 +1864,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
    kgsl_syncobj_destroy(&wait_sync);
 
+   queue->fence_ctx_id = submit_ctx_id;
    p_atomic_set(&queue->fence, timestamp);
 
    for (uint32_t i = 0; i < signal_count; i++) {
