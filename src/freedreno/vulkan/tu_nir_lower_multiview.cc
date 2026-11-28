@@ -217,54 +217,52 @@ tu_nir_lower_multiview_sw_fs(nir_shader *nir)
  *   180: (X, Y) -> (-X, -Y)
  *   270: (X, Y) -> ( Y, -X)
  */
+static bool
+lower_rp_transform_position(nir_builder *b, nir_intrinsic_instr *intrin,
+                            UNUSED void *data)
+{
+   if (intrin->intrinsic != nir_intrinsic_store_deref)
+      return false;
+
+   nir_deref_instr *deref = nir_src_as_deref(intrin->src[0]);
+   if (!nir_deref_mode_is(deref, nir_var_shader_out))
+      return false;
+
+   nir_variable *var = nir_deref_instr_get_variable(deref);
+   if (var->data.location != VARYING_SLOT_POS)
+      return false;
+
+   b->cursor = nir_before_instr(&intrin->instr);
+   nir_def *pos = intrin->src[1].ssa;
+   nir_def *x = nir_channel(b, pos, 0);
+   nir_def *y = nir_channel(b, pos, 1);
+   nir_def *tr = nir_load_rp_transform_ir3(b);
+
+   nir_def *is90 = nir_ieq_imm(b, tr, 1);
+   nir_def *is180 = nir_ieq_imm(b, tr, 2);
+   nir_def *is270 = nir_ieq_imm(b, tr, 3);
+
+   nir_def *nx = nir_bcsel(b, is90, nir_fneg(b, y),
+                 nir_bcsel(b, is180, nir_fneg(b, x),
+                 nir_bcsel(b, is270, y, x)));
+   nir_def *ny = nir_bcsel(b, is90, x,
+                 nir_bcsel(b, is180, nir_fneg(b, y),
+                 nir_bcsel(b, is270, nir_fneg(b, x), y)));
+
+   nir_def *new_pos = nir_vec4(b, nx, ny, nir_channel(b, pos, 2),
+                               nir_channel(b, pos, 3));
+   nir_src_rewrite(&intrin->src[1], new_pos);
+   return true;
+}
+
+/* Rewrites every gl_Position store; after io_vars_to_temporaries there is
+ * normally one, but don't depend on that (e.g. per-view multiview stores).
+ */
 bool
 tu_nir_lower_rp_transform_position(nir_shader *nir)
 {
-   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
-   nir_builder b = nir_builder_create(impl);
-
-   nir_foreach_block_reverse(block, impl) {
-      nir_foreach_instr_reverse(instr, block) {
-         if (instr->type != nir_instr_type_intrinsic)
-            continue;
-
-         nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
-         if (intrin->intrinsic != nir_intrinsic_store_deref)
-            continue;
-
-         nir_deref_instr *deref = nir_src_as_deref(intrin->src[0]);
-         if (!nir_deref_mode_is(deref, nir_var_shader_out))
-            continue;
-
-         nir_variable *var = nir_deref_instr_get_variable(deref);
-         if (var->data.location != VARYING_SLOT_POS)
-            continue;
-
-         b.cursor = nir_before_instr(instr);
-         nir_def *pos = intrin->src[1].ssa;
-         nir_def *x = nir_channel(&b, pos, 0);
-         nir_def *y = nir_channel(&b, pos, 1);
-         nir_def *tr = nir_load_rp_transform_ir3(&b);
-
-         nir_def *is90 = nir_ieq_imm(&b, tr, 1);
-         nir_def *is180 = nir_ieq_imm(&b, tr, 2);
-         nir_def *is270 = nir_ieq_imm(&b, tr, 3);
-
-         nir_def *nx = nir_bcsel(&b, is90, nir_fneg(&b, y),
-                       nir_bcsel(&b, is180, nir_fneg(&b, x),
-                       nir_bcsel(&b, is270, y, x)));
-         nir_def *ny = nir_bcsel(&b, is90, x,
-                       nir_bcsel(&b, is180, nir_fneg(&b, y),
-                       nir_bcsel(&b, is270, nir_fneg(&b, x), y)));
-
-         nir_def *new_pos = nir_vec4(&b, nx, ny, nir_channel(&b, pos, 2),
-                                     nir_channel(&b, pos, 3));
-         nir_src_rewrite(&intrin->src[1], new_pos);
-         return nir_progress(true, impl, nir_metadata_control_flow);
-      }
-   }
-
-   return nir_no_progress(impl);
+   return nir_shader_intrinsics_pass(nir, lower_rp_transform_position,
+                                     nir_metadata_control_flow, NULL);
 }
 
 /* Fragment shader side: gl_FragCoord, gl_PointCoord and derivatives are
