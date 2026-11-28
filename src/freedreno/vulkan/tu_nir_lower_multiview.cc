@@ -265,7 +265,8 @@ tu_nir_lower_rp_transform_position(nir_shader *nir)
                                      nir_metadata_control_flow, NULL);
 }
 
-/* Fragment shader side: gl_FragCoord, gl_PointCoord and derivatives are
+/* Fragment shader side: gl_FragCoord, gl_PointCoord, gl_SamplePosition,
+ * interpolateAtOffset() offsets and derivatives are
  * reported in the logical space. With the native size NWxNH and fx,fy the
  * native position:
  *
@@ -320,6 +321,37 @@ lower_rp_transform_fs_instr(nir_builder *b, nir_instr *instr, UNUSED void *data)
                                    nir_fsub(b, one, t), s);
          nir_def *new_pc = nir_vec2(b, ns, nt);
          nir_def_rewrite_uses_after(pc, new_pc);
+         return true;
+      }
+      if (intrin->intrinsic == nir_intrinsic_load_sample_pos ||
+          intrin->intrinsic == nir_intrinsic_load_sample_pos_or_center) {
+         /* Position inside the pixel, same mapping as gl_FragCoord. */
+         nir_def *sp = &intrin->def;
+         nir_def *sx = nir_channel(b, sp, 0);
+         nir_def *sy = nir_channel(b, sp, 1);
+         nir_def *one = nir_imm_float(b, 1.0f);
+         nir_def *tr = nir_load_rp_transform_ir3(b);
+         nir_def *x = rpt_select4(b, tr, sx, sy, nir_fsub(b, one, sx),
+                                  nir_fsub(b, one, sy));
+         nir_def *y = rpt_select4(b, tr, sy, nir_fsub(b, one, sx),
+                                  nir_fsub(b, one, sy), sx);
+         nir_def_rewrite_uses_after(sp, nir_vec2(b, x, y));
+         return true;
+      }
+      if (intrin->intrinsic == nir_intrinsic_interp_deref_at_offset) {
+         /* The offset is in the logical space, the hardware wants it in the
+          * native one (inverse of the mapping above).
+          */
+         b->cursor = nir_before_instr(instr);
+         nir_def *off = intrin->src[1].ssa;
+         nir_def *ox = nir_channel(b, off, 0);
+         nir_def *oy = nir_channel(b, off, 1);
+         nir_def *tr = nir_load_rp_transform_ir3(b);
+         nir_def *nx = rpt_select4(b, tr, ox, nir_fneg(b, oy), nir_fneg(b, ox),
+                                   oy);
+         nir_def *ny = rpt_select4(b, tr, oy, ox, nir_fneg(b, oy),
+                                   nir_fneg(b, ox));
+         nir_src_rewrite(&intrin->src[1], nir_vec2(b, nx, ny));
          return true;
       }
       bool is_x = intrin->intrinsic == nir_intrinsic_ddx ||
