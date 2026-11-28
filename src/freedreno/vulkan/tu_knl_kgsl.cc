@@ -1197,7 +1197,11 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
       }
    }
 
-   if (u_vector_length(&poll_fds) == 0) {
+   /* Not u_vector_length(): poll_fds is uninitialized here (element_size 0)
+    * and the division by zero let the compiler drop this branch, so a wait
+    * on timestamps only went to poll() with no fds and timed out.
+    */
+   if (!convert_ts_to_fd && num_fds == 0) {
       result = wait_timestamp_safe(device, wait_ctx_id, lowest_timestamp, MIN2(abs_timeout_ns, INT64_MAX));
    } else {
       int ret, i;
