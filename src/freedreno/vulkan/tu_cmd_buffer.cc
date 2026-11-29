@@ -4766,6 +4766,8 @@ tu_cache_init(struct tu_cache_state *cache)
    cache->pending_flush_bits = TU_CMD_FLAG_ALL_INVALIDATE;
 }
 
+static const struct tu_program_state tu_null_program_state = {};
+
 /* Unlike the public entrypoint, this doesn't handle cache tracking, and
  * tracking the CCU state. It's used for the driver to insert its own command
  * buffer in the middle of a submit.
@@ -4777,6 +4779,7 @@ tu_cmd_buffer_begin(struct tu_cmd_buffer *cmd_buffer,
    vk_command_buffer_begin(&cmd_buffer->vk, pBeginInfo);
 
    memset(&cmd_buffer->state, 0, sizeof(cmd_buffer->state));
+   cmd_buffer->state.program = &tu_null_program_state;
    vk_dynamic_graphics_state_init(&cmd_buffer->vk.dynamic_graphics_state);
    cmd_buffer->vk.dynamic_graphics_state.vi = &cmd_buffer->state.vi;
    cmd_buffer->vk.dynamic_graphics_state.ms.sample_locations = &cmd_buffer->state.sl;
@@ -6232,7 +6235,7 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
                  pipeline->shaders[MESA_SHADER_VERTEX],
                  pipeline->shaders[MESA_SHADER_FRAGMENT]);
    }
-   cmd->state.program = pipeline->program;
+   cmd->state.program = &pipeline->program;
 
    cmd->state.load_state = pipeline->load_state;
    cmd->state.prim_order_gmem = pipeline->prim_order.state_gmem;
@@ -8787,7 +8790,7 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
    uint32_t dwords = 0;
    const struct tu_push_constant_range *shared_consts =
       compute ? &cmd->state.shaders[MESA_SHADER_COMPUTE]->const_state.push_consts :
-      &cmd->state.program.shared_consts;
+      &cmd->state.program->shared_consts;
 
    dwords = tu6_const_size(cmd, shared_consts, compute);
 
@@ -8824,7 +8827,7 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
          tu_get_descriptors_state(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
       for (uint32_t type = MESA_SHADER_VERTEX; type <= MESA_SHADER_FRAGMENT; type++) {
          const struct tu_program_descriptor_linkage *link =
-            &cmd->state.program.link[type];
+            &cmd->state.program->link[type];
          tu6_emit_per_stage_push_consts(&cs, &link->tu_const_state,
                                         &link->const_state,
                                         static_cast<mesa_shader_stage>(type),
@@ -9074,7 +9077,7 @@ static uint32_t
 fs_params_offset(struct tu_cmd_buffer *cmd)
 {
    const struct tu_program_descriptor_linkage *link =
-      &cmd->state.program.link[MESA_SHADER_FRAGMENT];
+      &cmd->state.program->link[MESA_SHADER_FRAGMENT];
    const struct ir3_const_state *const_state = &link->const_state;
 
    if (const_state->num_driver_params <= IR3_DP_FS_DYNAMIC)
@@ -9093,7 +9096,7 @@ static uint32_t
 fs_params_size(struct tu_cmd_buffer *cmd)
 {
    const struct tu_program_descriptor_linkage *link =
-      &cmd->state.program.link[MESA_SHADER_FRAGMENT];
+      &cmd->state.program->link[MESA_SHADER_FRAGMENT];
    const struct ir3_const_state *const_state = &link->const_state;
 
    return DIV_ROUND_UP(const_state->num_driver_params - IR3_DP_FS_DYNAMIC, 4);
@@ -9370,16 +9373,16 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
                 /* note: draw_count is 0 for indirect */
                 uint32_t draw_count)
 {
-   const struct tu_program_state *program = &cmd->state.program;
+   const struct tu_program_state *program = cmd->state.program;
    struct tu_render_pass_state *rp = &cmd->state.rp;
 
    trace_start_draw(
       &cmd->rp_trace, &cmd->draw_cs, cmd, draw_count,
-      cmd->state.program.stage_blake3[MESA_SHADER_VERTEX],
-      cmd->state.program.stage_blake3[MESA_SHADER_TESS_CTRL],
-      cmd->state.program.stage_blake3[MESA_SHADER_TESS_EVAL],
-      cmd->state.program.stage_blake3[MESA_SHADER_GEOMETRY],
-      cmd->state.program.stage_blake3[MESA_SHADER_FRAGMENT]);
+      (char *) program->stage_blake3[MESA_SHADER_VERTEX],
+      (char *) program->stage_blake3[MESA_SHADER_TESS_CTRL],
+      (char *) program->stage_blake3[MESA_SHADER_TESS_EVAL],
+      (char *) program->stage_blake3[MESA_SHADER_GEOMETRY],
+      (char *) program->stage_blake3[MESA_SHADER_FRAGMENT]);
 
    /* Emit state first, because it's needed for bandwidth calculations */
    const bool desc_sets_dirty = cmd->state.dirty & TU_CMD_DIRTY_DESC_SETS;
@@ -9488,7 +9491,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
    }
 
    if (cmd->device->physical_device->info->props.has_rt_workaround &&
-       cmd->state.program.uses_ray_intersection) {
+       cmd->state.program->uses_ray_intersection) {
       tu_set_render_mode<CHIP>(cs, { .shader_uses_rt = true });
    }
 
@@ -9771,7 +9774,7 @@ static uint32_t
 vs_params_offset(struct tu_cmd_buffer *cmd)
 {
    const struct tu_program_descriptor_linkage *link =
-      &cmd->state.program.link[MESA_SHADER_VERTEX];
+      &cmd->state.program->link[MESA_SHADER_VERTEX];
    const struct ir3_const_state *const_state = &link->const_state;
 
    uint32_t param_offset =
@@ -9817,7 +9820,7 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
    const uint32_t view_index = sw_multiview ? cmd->state.sw_view_index : 0;
    /* VK_QCOM_render_pass_transform values also live in the second vec4. */
    const struct ir3_const_state *vs_const_state =
-      &cmd->state.program.link[MESA_SHADER_VERTEX].const_state;
+      &cmd->state.program->link[MESA_SHADER_VERTEX].const_state;
    const bool rpt = cmd->state.rp_transform_active &&
       vs_const_state->num_driver_params > IR3_DP_VS(rp_transform);
    const uint32_t rp_transform = rpt ? cmd->state.rp_transform : 0;
