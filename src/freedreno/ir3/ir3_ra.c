@@ -1319,10 +1319,16 @@ ra_update_affinity(unsigned file_size, struct ir3_register *reg,
 /* Try to find free space for a register without shuffling anything. This uses
  * a round-robin algorithm to reduce false dependencies.
  */
+static unsigned
+ra_physreg_bank(physreg_t reg)
+{
+   return (reg / 2) % 4;
+}
+
 static physreg_t
 find_best_gap(struct ra_ctx *ctx, struct ra_file *file,
               struct ir3_register *dst, unsigned file_size, unsigned size,
-              unsigned alignment)
+              unsigned alignment, unsigned dst_offset, unsigned avoid_banks)
 {
    /* This can happen if we create a very large merge set. Just bail out in that
     * case.
@@ -1336,8 +1342,19 @@ find_best_gap(struct ra_ctx *ctx, struct ra_file *file,
    unsigned start = align(file->start, alignment);
    if (start + size > file_size)
       start = 0;
+
+   /* First look for a gap whose bank differs from avoid_banks, then take any. */
+   for (unsigned pass = avoid_banks ? 0 : 1; pass < 2; pass++) {
    unsigned candidate = start;
    do {
+      if (pass == 0 &&
+          (avoid_banks & BITFIELD_BIT(ra_physreg_bank(candidate + dst_offset)))) {
+         candidate += alignment;
+         if (candidate + size > file_size)
+            candidate = 0;
+         continue;
+      }
+
       bool is_available = true;
       for (unsigned i = 0; i < size; i++) {
          if (!BITSET_TEST(available, candidate + i)) {
@@ -1360,8 +1377,35 @@ find_best_gap(struct ra_ctx *ctx, struct ra_file *file,
       if (candidate + size > file_size)
          candidate = 0;
    } while (candidate != start);
+   }
 
    return (physreg_t)~0;
+}
+
+/* A6xx full registers are banked by component (x/y/z/w), and an ALU
+ * instruction reading several sources from one bank is serialized: a mad
+ * with all three sources in .x runs ~3x slower. Lane i of a vector starting
+ * in bank b is in bank (b + i) % 4, so comparing the banks of corresponding
+ * elements also covers repeated (rptN) instructions on vectors.
+ */
+static unsigned
+ra_alu_src_banks(struct ra_ctx *ctx, struct ra_file *file,
+                 struct ir3_register *dst)
+{
+   struct ir3_instruction *instr = dst->instr;
+   if (ctx->compiler->gen != 6 || (dst->flags & IR3_REG_HALF) ||
+       !(is_alu(instr) || is_sfu(instr)))
+      return 0;
+
+   unsigned banks = 0;
+   foreach_src (src, instr) {
+      if (!ra_reg_is_src(src) || (src->flags & IR3_REG_HALF) ||
+          ra_get_file(ctx, src) != file)
+         continue;
+      struct ra_interval *interval = ra_interval_get(ctx, src->def);
+      banks |= BITFIELD_BIT(ra_physreg_bank(ra_interval_get_physreg(interval)));
+   }
+   return banks;
 }
 
 static physreg_t
@@ -1523,7 +1567,9 @@ get_reg(struct ra_ctx *ctx, struct ra_file *file, struct ir3_register *reg)
        size < reg->merge_set->size) {
       physreg_t best_reg = find_best_gap(ctx, file, reg, file_size,
                                          reg->merge_set->size,
-                                         reg->merge_set->alignment);
+                                         reg->merge_set->alignment,
+                                         reg->merge_set_offset,
+                                         ra_alu_src_banks(ctx, file, reg));
       if (best_reg != (physreg_t)~0u) {
          best_reg += reg->merge_set_offset;
          return best_reg;
@@ -1542,7 +1588,8 @@ get_reg(struct ra_ctx *ctx, struct ra_file *file, struct ir3_register *reg)
    }
 
    physreg_t best_reg =
-      find_best_gap(ctx, file, reg, file_size, size, reg_elem_size(reg));
+      find_best_gap(ctx, file, reg, file_size, size, reg_elem_size(reg), 0,
+                    ra_alu_src_banks(ctx, file, reg));
    if (best_reg != (physreg_t)~0u) {
       return best_reg;
    }
