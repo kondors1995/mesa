@@ -1187,7 +1187,13 @@ ir3_nir_post_finalize(struct ir3_shader *shader)
    /* we cannot ensure that ir3_finalize_nir() is only called once, so
     * we also need to do any run-once workarounds here:
     */
-   OPT(s, ir3_nir_apply_trig_workarounds);
+   /* A6xx sin/cos handle any input range to ~1.5e-7 absolute error on
+    * their own (measured on A640 up to |x| = 1e5, same as the Qualcomm
+    * driver), while the range reduction costs four ALU ops per call and is
+    * less precise (7e-3 at |x| = 1e5).
+    */
+   if (compiler->gen != 6)
+      OPT(s, ir3_nir_apply_trig_workarounds);
 
    const nir_lower_image_options lower_image_opts = {
       .lower_cube_size = true,
