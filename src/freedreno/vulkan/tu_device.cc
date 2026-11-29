@@ -559,14 +559,16 @@ tu_get_features(struct tu_physical_device *pdevice,
    features->shaderInt8                          = true;
 
    features->descriptorIndexing                                 = !is_a5xx;
-   features->shaderInputAttachmentArrayDynamicIndexing          = false;
+   features->shaderInputAttachmentArrayDynamicIndexing          =
+      pdevice->info->chip == 6;
    features->shaderUniformTexelBufferArrayDynamicIndexing       = true;
    features->shaderStorageTexelBufferArrayDynamicIndexing       = true;
    features->shaderUniformBufferArrayNonUniformIndexing         = !is_a5xx;
    features->shaderSampledImageArrayNonUniformIndexing          = !is_a5xx;
    features->shaderStorageBufferArrayNonUniformIndexing         = !is_a5xx;
    features->shaderStorageImageArrayNonUniformIndexing          = !is_a5xx;
-   features->shaderInputAttachmentArrayNonUniformIndexing       = false;
+   features->shaderInputAttachmentArrayNonUniformIndexing       =
+      pdevice->info->chip == 6;
    features->shaderUniformTexelBufferArrayNonUniformIndexing    = !is_a5xx;
    features->shaderStorageTexelBufferArrayNonUniformIndexing    = !is_a5xx;
    features->descriptorBindingUniformBufferUpdateAfterBind      = !is_a5xx;

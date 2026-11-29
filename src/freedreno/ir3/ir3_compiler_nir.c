@@ -3721,6 +3721,11 @@ get_tex_samp_tex_src(struct ir3_context *ctx, nir_tex_instr *tex)
          info.samp_idx = tex->texture_index;
       }
 
+      if (((texture_idx >= 0 && tex->texture_non_uniform) ||
+           (sampler_idx >= 0 && tex->sampler_non_uniform)) &&
+          ctx->compiler->gen >= 6)
+         info.flags |= IR3_INSTR_NONUNIF;
+
       info.samp_tex = ir3_collect(b, texture, sampler);
    }
 
