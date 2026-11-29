@@ -508,7 +508,10 @@ struct tu_cmd_state
 
    struct tu_shader *shaders[MESA_SHADER_STAGES];
 
-   struct tu_program_state program;
+   /* Points into the bound pipeline: copying the ~10 KB state on every
+    * vkCmdBindPipeline dominated CPU time in pipeline-heavy streams.
+    */
+   const struct tu_program_state *program;
 
    struct tu_render_pass_state rp;
 

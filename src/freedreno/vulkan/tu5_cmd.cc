@@ -69,7 +69,7 @@ tu5_dynamic_set_offset_bytes(const struct tu_cmd_buffer *cmd,
                              uint8_t set_idx)
 {
    if (!compute)
-      return cmd->state.program.dynamic_descriptor_offsets[set_idx];
+      return cmd->state.program->dynamic_descriptor_offsets[set_idx];
 
    uint32_t offset = 0;
    for (uint8_t i = 0; i < set_idx; i++) {
