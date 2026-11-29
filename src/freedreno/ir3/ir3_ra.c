@@ -1319,10 +1319,14 @@ ra_update_affinity(unsigned file_size, struct ir3_register *reg,
 /* Try to find free space for a register without shuffling anything. This uses
  * a round-robin algorithm to reduce false dependencies.
  */
+/* physreg_t counts half registers: a full register's bank is its
+ * component, (reg / 2) % 4, and a half register's bank is its own
+ * component, reg % 4.
+ */
 static unsigned
-ra_physreg_bank(physreg_t reg)
+ra_physreg_bank(physreg_t reg, bool half)
 {
-   return (reg / 2) % 4;
+   return half ? reg % 4 : (reg / 2) % 4;
 }
 
 static physreg_t
@@ -1348,7 +1352,8 @@ find_best_gap(struct ra_ctx *ctx, struct ra_file *file,
    unsigned candidate = start;
    do {
       if (pass == 0 &&
-          (avoid_banks & BITFIELD_BIT(ra_physreg_bank(candidate + dst_offset)))) {
+          (avoid_banks & BITFIELD_BIT(ra_physreg_bank(candidate + dst_offset,
+                                                      dst->flags & IR3_REG_HALF)))) {
          candidate += alignment;
          if (candidate + size > file_size)
             candidate = 0;
@@ -1382,28 +1387,31 @@ find_best_gap(struct ra_ctx *ctx, struct ra_file *file,
    return (physreg_t)~0;
 }
 
-/* A6xx full registers are banked by component (x/y/z/w), and an ALU
- * instruction reading several sources from one bank is serialized: a mad
- * with all three sources in .x runs ~3x slower. Lane i of a vector starting
- * in bank b is in bank (b + i) % 4, so comparing the banks of corresponding
- * elements also covers repeated (rptN) instructions on vectors.
+/* A6xx registers are banked by component (x/y/z/w), for full and half
+ * registers alike, and an ALU instruction reading several sources from one
+ * bank is serialized: a mad with all three sources in .x runs ~3x slower
+ * (full) to ~4x slower (half). Lane i of a vector starting in bank b is in
+ * bank (b + i) % 4, so comparing the banks of corresponding elements also
+ * covers repeated (rptN) instructions on vectors. Only sources of the same
+ * size as the destination are considered.
  */
 static unsigned
 ra_alu_src_banks(struct ra_ctx *ctx, struct ra_file *file,
                  struct ir3_register *dst)
 {
    struct ir3_instruction *instr = dst->instr;
-   if (ctx->compiler->gen != 6 || (dst->flags & IR3_REG_HALF) ||
-       !(is_alu(instr) || is_sfu(instr)))
+   if (ctx->compiler->gen != 6 || !(is_alu(instr) || is_sfu(instr)))
       return 0;
 
+   bool half = dst->flags & IR3_REG_HALF;
    unsigned banks = 0;
    foreach_src (src, instr) {
-      if (!ra_reg_is_src(src) || (src->flags & IR3_REG_HALF) ||
+      if (!ra_reg_is_src(src) || !!(src->flags & IR3_REG_HALF) != half ||
           ra_get_file(ctx, src) != file)
          continue;
       struct ra_interval *interval = ra_interval_get(ctx, src->def);
-      banks |= BITFIELD_BIT(ra_physreg_bank(ra_interval_get_physreg(interval)));
+      banks |= BITFIELD_BIT(
+         ra_physreg_bank(ra_interval_get_physreg(interval), half));
    }
    return banks;
 }
