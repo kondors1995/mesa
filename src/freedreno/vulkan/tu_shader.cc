@@ -1292,17 +1292,81 @@ lower_tex_impl(nir_builder *b, nir_tex_instr *tex, struct tu_device *dev,
    return true;
 }
 
+static void
+lower_input_attachment_slot(nir_builder *b, nir_tex_instr *tex,
+                            struct tu_shader *shader, uint32_t idx,
+                            nir_def *offset, unsigned offset_range,
+                            uint32_t live, bool dynamic_renderpass)
+{
+   /* Record which input attachments are used for tracking feedback loops */
+   if (dynamic_renderpass && idx / 2 < 16)
+      shader->fs.dynamic_input_attachments_used |= (live << (idx / 2)) & 0xffff;
+
+   BITSET_SET_RANGE(b->shader->info.textures_used, idx,
+                    MIN2(idx + offset_range * 2 - 2,
+                         BITSET_SIZE(b->shader->info.textures_used) - 1));
+
+   nir_def *handle = offset ?
+      nir_iadd_imm(b, nir_imul_imm(b, offset, 2), idx) : nir_imm_int(b, idx);
+
+   int offset_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_offset);
+   if (offset_idx >= 0)
+      nir_src_rewrite(&tex->src[offset_idx].src, handle);
+   else
+      nir_tex_instr_add_src(tex, nir_tex_src_texture_offset, handle);
+
+   nir_tex_instr_remove_src(tex, nir_tex_instr_src_index(tex, nir_tex_src_texture_deref));
+   tex->texture_index = 0;
+}
+
 static bool
 lower_input_attachment(nir_builder *b, nir_tex_instr *tex,
+                       struct tu_device *dev,
                        struct tu_shader *shader,
                        const struct tu_pipeline_layout *layout,
                        uint32_t read_only_input_attachments,
                        bool dynamic_renderpass)
 {
-   if (dynamic_renderpass &&
-       ((tex->input_attachment_depth || tex->input_attachment_stencil) ?
-        (read_only_input_attachments & 0x1) :
-        (read_only_input_attachments & (1u << (tex->texture_index + 1)))))
+   int handle_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
+   if (handle_idx < 0)
+      return false;
+
+   unsigned offset_range = 1;
+   int offset_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_offset);
+   nir_def *offset = NULL;
+   if (offset_idx >= 0) {
+      offset = tex->src[offset_idx].src.ssa;
+      offset_range = tex->texture_array_size;
+      if (offset_range == 0) {
+         /* If the array size is unspecified, it comes from the pipeline
+          * layout.
+          */
+         nir_deref_instr *deref =
+            nir_src_as_deref(tex->src[handle_idx].src);
+         nir_variable *var = nir_deref_instr_get_variable(deref);
+
+         unsigned set = var->data.descriptor_set;
+         unsigned binding = var->data.binding;
+         const struct tu_descriptor_set_layout *set_layout =
+            layout->set[set].layout;
+         const struct tu_descriptor_set_binding_layout *bind_layout =
+            &set_layout->binding[binding];
+         offset_range = MAX2(bind_layout->array_size, 1);
+      }
+   }
+
+   const uint32_t elems = BITFIELD_MASK(MIN2(offset_range, 32));
+   uint32_t ro = 0;
+   if (dynamic_renderpass) {
+      if (tex->input_attachment_depth || tex->input_attachment_stencil)
+         ro = (read_only_input_attachments & 0x1) ? elems : 0;
+      else if (tex->texture_index + 1 < 32)
+         ro = (read_only_input_attachments >> (tex->texture_index + 1)) & elems;
+      else
+         ro = elems;
+   }
+
+   if (ro == elems)
       return false;
 
    if (TU_DEBUG(DYNAMIC))
@@ -1331,48 +1395,35 @@ lower_input_attachment(nir_builder *b, nir_tex_instr *tex,
          idx += 1;
    }
 
-   unsigned offset_range = 1;
-   int offset_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_offset);
-   int handle_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
-   nir_def *offset = NULL;
-   if (offset_idx >= 0) {
-      offset = tex->src[offset_idx].src.ssa;
-      offset_range = tex->texture_array_size;
-      if (offset_range == 0) {
-         /* If the array size is unspecified, it comes from the pipeline
-          * layout.
-          */
-         nir_deref_instr *deref =
-            nir_src_as_deref(tex->src[handle_idx].src);
-         nir_variable *var = nir_deref_instr_get_variable(deref);
-
-         unsigned set = var->data.descriptor_set;
-         unsigned binding = var->data.binding;
-         const struct tu_descriptor_set_layout *set_layout =
-            layout->set[set].layout;
-         const struct tu_descriptor_set_binding_layout *bind_layout =
-            &set_layout->binding[binding];
-         offset_range = bind_layout->array_size;
-      }
+   if (!ro) {
+      lower_input_attachment_slot(b, tex, shader, idx, offset, offset_range,
+                                  elems, dynamic_renderpass);
+      return true;
    }
 
-   /* Record which input attachments are used for tracking feedback loops */
-   if (dynamic_renderpass)
-      shader->fs.dynamic_input_attachments_used |= (1u << (idx / 2));
+   assert(offset);
+   nir_def *is_ro =
+      nir_i2b(b, nir_iand_imm(b, nir_ushr(b, nir_imm_int(b, ro), offset), 1));
+   nir_tex_instr *ro_tex =
+      nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
+   nir_tex_instr *att_tex =
+      nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
+   nir_push_if(b, is_ro);
+   nir_builder_instr_insert(b, &ro_tex->instr);
+   nir_push_else(b, NULL);
+   nir_builder_instr_insert(b, &att_tex->instr);
+   nir_pop_if(b, NULL);
+   nir_def_replace(&tex->def, nir_if_phi(b, &ro_tex->def, &att_tex->def));
 
-   BITSET_SET_RANGE_INSIDE_WORD(b->shader->info.textures_used, idx, (idx + offset_range * 2) - 2);
+   b->cursor = nir_before_instr(&ro_tex->instr);
+   lower_tex_immutable(dev, shader, layout, b, ro_tex);
+   lower_tex_impl(b, ro_tex, dev, shader, layout, read_only_input_attachments,
+                  dynamic_renderpass, false);
 
-   nir_def *handle = offset ?
-      nir_iadd_imm(b, nir_imul_imm(b, offset, 2), idx) : nir_imm_int(b, idx);
-
-   if (offset_idx >= 0)
-      nir_src_rewrite(&tex->src[offset_idx].src, handle);
-   else
-      nir_tex_instr_add_src(tex, nir_tex_src_texture_offset, handle);
-
-   nir_tex_instr_remove_src(tex, handle_idx);
-   tex->texture_index = 0;
-
+   b->cursor = nir_before_instr(&att_tex->instr);
+   lower_input_attachment_slot(b, att_tex, shader, idx,
+                               att_tex->src[nir_tex_instr_src_index(att_tex, nir_tex_src_texture_offset)].src.ssa,
+                               offset_range, elems & ~ro, dynamic_renderpass);
    return true;
 }
 
@@ -1618,7 +1669,9 @@ lower_tex(nir_builder *b, nir_tex_instr *tex, struct tu_device *dev,
 
    if (tex->sampler_dim == GLSL_SAMPLER_DIM_SUBPASS ||
        tex->sampler_dim == GLSL_SAMPLER_DIM_SUBPASS_MS) {
-      if (lower_input_attachment(b, tex, shader, layout,
+      if (nir_tex_instr_src_index(tex, nir_tex_src_texture_deref) < 0)
+         return false;
+      if (lower_input_attachment(b, tex, dev, shader, layout,
                                  read_only_input_attachments,
                                  dynamic_renderpass))
          return true;
