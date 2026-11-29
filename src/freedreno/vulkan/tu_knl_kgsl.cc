@@ -50,11 +50,13 @@ safe_ioctl(int fd, unsigned long request, void *arg)
 static int
 kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
 {
-   uint32_t kgsl_prio = 8;
-   if (queue->priority == 0)
-      kgsl_prio = 4;
-   else if (queue->priority >= 2)
-      kgsl_prio = 12;
+   /* queue->priority is 0 (REALTIME) .. 3 (LOW). kgsl runs priority / 4 on
+    * ringbuffer 0..3 and defaults to 8 (MED), so MEDIUM must land on 8 to
+    * share a ringbuffer with other default-priority GPU clients instead of
+    * being preempted by all of them. Ringbuffer 0 is never preempted, so
+    * keep REALTIME, HIGH and the sparse queue on ringbuffer 1.
+    */
+   uint32_t kgsl_prio = MAX2(queue->priority, 1) * 4;
 
    uint32_t min_flags = KGSL_CONTEXT_SAVE_GMEM |
                         KGSL_CONTEXT_NO_GMEM_ALLOC |
@@ -2157,7 +2159,7 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
 
    device->has_raytracing = tu_kgsl_get_raytracing(fd);
 
-   device->submitqueue_priority_count = 3;
+   device->submitqueue_priority_count = 4;
    
    device->timeline_type = vk_sync_timeline_get_type(&vk_kgsl_sync_type);
 
