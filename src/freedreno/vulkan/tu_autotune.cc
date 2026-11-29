@@ -1050,7 +1050,8 @@ struct tu_autotune::rp_history {
                                    const struct tu_cmd_state *cmd_state,
                                    const struct tu_render_pass *pass,
                                    const struct tu_framebuffer *framebuffer,
-                                   const struct tu_render_pass_state *rp_state)
+                                   const struct tu_render_pass_state *rp_state,
+                                   bool charge_desc_changes)
       {
          uint32_t pass_pixel_count = 0;
          if (cmd_state->per_layer_render_area) {
@@ -1088,6 +1089,23 @@ struct tu_autotune::rp_history {
           */
          gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
 
+         /* GMEM replays every draw per tile, and a draw that re-emitted
+          * descriptor state (descriptor set or pipeline bind) refetches it in
+          * each tile, even in tiles where binning culls the draw. On A640 at
+          * 1080p (16 tiles) with small (~1 tile) draws this measured ~0.29us
+          * per draw per tile for ANGLE's per-draw rebinds, 0.05us for plain
+          * Vulkan set switches, 0.17us for pipeline switches and ~0.03us for
+          * draws with no such change. Charge it in bandwidth units; 4000
+          * picked the faster mode in every case measured. Only measured on
+          * A6xx.
+          */
+         const uint64_t desc_change_tile_cost = 4000;
+         const uint32_t tile_count = cmd_state->tiling->vsc.tile_count.width *
+                                     cmd_state->tiling->vsc.tile_count.height;
+         const uint64_t desc_change_bandwidth =
+            charge_desc_changes ? desc_change_tile_cost * rp_state->desc_change_drawcall_count * tile_count : 0;
+         gmem_bandwidth += desc_change_bandwidth;
+
          bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
 
@@ -1096,12 +1114,14 @@ struct tu_autotune::rp_history {
             "%" PRIu32 " selecting %s\n"
             "   mean_samples=%" PRIu64 ", draw_bandwidth_per_sample=%.2f, total_draw_call_bandwidth=%" PRIu64
             ", render_areas[0]=%" PRIu32 "x%" PRIu32 ", sysmem_bandwidth_per_pixel=%" PRIu32
-            ", gmem_bandwidth_per_pixel=%" PRIu32 ", sysmem_bandwidth=%" PRIu64 ", gmem_bandwidth=%" PRIu64,
+            ", gmem_bandwidth_per_pixel=%" PRIu32 ", sysmem_bandwidth=%" PRIu64 ", gmem_bandwidth=%" PRIu64
+            ", desc_change_draws=%" PRIu32 ", tiles=%" PRIu32 ", desc_change_bandwidth=%" PRIu64,
             history.hash, rp_state->drawcall_count, render_mode_str(mode), mean_samples,
             static_cast<float>(rp_state->drawcall_bandwidth_per_sample_sum) / rp_state->drawcall_count,
             total_draw_call_bandwidth,
             extent.width, extent.height, pass->sysmem_bandwidth_per_pixel, pass->gmem_bandwidth_per_pixel,
-            sysmem_bandwidth, gmem_bandwidth);
+            sysmem_bandwidth, gmem_bandwidth, rp_state->desc_change_drawcall_count, tile_count,
+            desc_change_bandwidth);
 
          return mode;
       }
@@ -1971,7 +1991,8 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
       return history.profiled.get_optimal_mode(history);
 
    if (config.is_enabled(algorithm::BANDWIDTH))
-      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state);
+      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state,
+                                                device->physical_device->info->chip == 6);
 
    return default_mode;
 }

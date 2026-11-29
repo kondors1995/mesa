@@ -6940,6 +6940,7 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
    }
 
    dst->drawcall_count += src->drawcall_count;
+   dst->desc_change_drawcall_count += src->desc_change_drawcall_count;
 }
 
 void
@@ -9381,6 +9382,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
       cmd->state.program.stage_blake3[MESA_SHADER_FRAGMENT]);
 
    /* Emit state first, because it's needed for bandwidth calculations */
+   const bool desc_sets_dirty = cmd->state.dirty & TU_CMD_DIRTY_DESC_SETS;
    uint32_t dynamic_draw_state_dirty = 0;
    if (!BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty) ||
        (cmd->state.dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS)) {
@@ -9398,6 +9400,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
 
    /* Fill draw stats for autotuner */
    rp->drawcall_count++;
+   rp->desc_change_drawcall_count += desc_sets_dirty;
 
    rp->drawcall_bandwidth_per_sample_sum +=
       cmd->state.bandwidth.color_bandwidth_per_sample;

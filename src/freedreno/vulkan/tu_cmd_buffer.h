@@ -367,6 +367,12 @@ struct tu_render_pass_state
 
    uint32_t drawcall_count;
 
+   /* Draws that re-emitted descriptor state, after a descriptor set or
+    * pipeline bind. GMEM replays each of them per tile, refetching the
+    * descriptors every time, so the autotuner charges them per tile.
+    */
+   uint32_t desc_change_drawcall_count;
+
    /* A calculated "draw cost" value for renderpass, which tries to
     * estimate the bandwidth-per-sample of all the draws according
     * to:
