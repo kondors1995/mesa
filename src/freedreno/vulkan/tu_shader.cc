@@ -2140,6 +2140,9 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
                mesa_to_vk_shader_stage(shader->info.stage)))
             continue;
 
+         if (binding->size == 0)
+            continue;
+
          /* If we don't know the size at compile time due to a variable
           * descriptor count, then with descriptor buffers we cannot know
           * how much space the real inline uniform has. In this case we fall
@@ -3544,10 +3547,6 @@ tu6_emit_hs(struct tu_cs *cs,
    tu_cs_emit_pkt4(cs, REG_A6XX_VFD_CNTL_2, 1);
    tu_cs_emit(cs, A6XX_VFD_CNTL_2_REGID_HSRELPATCHID(hs_rel_patch_regid) |
                   A6XX_VFD_CNTL_2_REGID_INVOCATIONID(hs_invocation_regid));
-
-   if (hs) {
-      tu_cs_emit_regs(cs, PC_HS_PARAM_0(CHIP, hs->tess.tcs_vertices_out));
-   }
 }
 TU_GENX(tu6_emit_hs);
 
@@ -4293,10 +4292,13 @@ tu_lower_nir(struct tu_device *dev,
       nir_shader_gather_xfb_info(nir);
 
    {
-      /* Lower 64b push constants before lowering IO. */
+      /* Lower push constant and UBO access sizes before lowering IO, because
+       * tu_lower_io() turns push constants and inline uniform blocks into
+       * const file loads, which can only load whole 32-bit components.
+       */
       nir_lower_mem_access_bit_sizes_options options = {
          .callback = ir3_mem_access_size_align,
-         .modes = nir_var_mem_push_const,
+         .modes = nir_var_mem_push_const | nir_var_mem_ubo,
       };
 
       NIR_PASS(_, nir, nir_lower_mem_access_bit_sizes, &options);

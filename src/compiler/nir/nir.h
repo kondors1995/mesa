@@ -6720,6 +6720,12 @@ typedef struct nir_lower_idiv_options {
     */
    bool allow_fp16;
 
+   /* Correct 32-bit udiv in fp32.  For hardware where umul_high
+    * expands and frcp/ffma are one instruction.  Reciprocal nudged
+    * down 8 ulp.  Holds for rcp error in [-128, +8] ulp.
+    */
+   bool fp32_udiv_correction;
+
    /* Whether nir_op_frcp may return up to 3 ulp more than the correctly
     * rounded reciprocal (Adreno). The 32-bit lowering then uses a smaller
     * fixed-point scale for its initial reciprocal estimate, which keeps the

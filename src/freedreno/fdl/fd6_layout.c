@@ -252,6 +252,14 @@ fdl6_layout_image(struct fdl_layout *layout, const struct fd_dev_info *info,
       layout->pitch0 = explicit_layout->pitch;
       if (align(layout->pitch0, 1 << layout->pitchalign) != layout->pitch0)
          return false;
+
+      /* Linear chroma planes skip fdl_set_pitchalign() above so that
+       * gralloc pitches which aren't 64B aligned can be imported (Turnip
+       * repacks those). Descriptors encode PITCHALIGN as pitchalign - 6,
+       * so don't leave a pitchalign below 6 when the pitch allows it.
+       */
+      if (layout->pitchalign < 6 && (layout->pitch0 & 63) == 0)
+         layout->pitchalign = 6;
    }
 
    uint32_t ubwc_width0 = params->width0;

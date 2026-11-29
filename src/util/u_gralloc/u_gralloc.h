@@ -42,6 +42,13 @@ struct u_gralloc_buffer_basic_info {
 
    uint64_t alloc_size;
    uint64_t layer_count;
+
+   /* Width/height the allocator laid the planes out for, when it can tell
+    * (QCOM: the BUFFER_GEOMETRY slice size of adaptive-playback buffers).
+    * 0 when unknown; then the image size is the best guess.
+    */
+   uint32_t layout_width;
+   uint32_t layout_height;
 };
 
 struct u_gralloc_buffer_color_info {

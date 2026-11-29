@@ -37,6 +37,18 @@ tu_hal_format_is_nv21(uint32_t f)
           f == 0x7FA30C01;
 }
 
+#ifdef VK_USE_PLATFORM_ANDROID_KHR
+struct native_handle;
+
+/* Whether the buffer's chroma is stored Cr first, from the layout gralloc
+ * reports (u_gralloc resolves the DRM fourcc from the plane order). Falls
+ * back to tu_hal_format_is_nv21() when gralloc can't tell.
+ */
+bool
+tu_android_buffer_is_nv21(const struct native_handle *handle,
+                          uint32_t hal_format, uint32_t stride);
+#endif
+
 struct tu_image
 {
    struct vk_image vk;

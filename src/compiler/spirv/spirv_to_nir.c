@@ -20,7 +20,7 @@
 #include "util/memstream.h"
 #include "util/mesa-blake3.h"
 #include "util/stack_array.h"
-#include "c11/threads.h"
+#include "util/u_call_once.h"
 
 #include <stdio.h>
 
@@ -7181,15 +7181,18 @@ create_shader_name(struct vtn_builder *b)
    b->shader->info.name = ralloc_strdup(b->shader, b->source_file);
 }
 
-static once_flag spirv_env_paths_once = ONCE_FLAG_INIT;
-static const char *spirv_dump_path_cached = NULL;
-static const char *spirv_read_path_cached = NULL;
+/* Read once per process: on Android every lookup is a property read, and
+ * apps get an "Access denied" log line for each one.
+ */
+static util_once_flag vtn_debug_paths_once = UTIL_ONCE_FLAG_INIT;
+static char *vtn_dump_path_opt;
+static char *vtn_read_path_opt;
 
 static void
-init_spirv_env_paths(void)
+vtn_read_debug_paths(void)
 {
-   spirv_dump_path_cached = os_get_option_secure_dup("MESA_SPIRV_DUMP_PATH");
-   spirv_read_path_cached = os_get_option_secure_dup("MESA_SPIRV_READ_PATH");
+   vtn_dump_path_opt = os_get_option_secure_dup("MESA_SPIRV_DUMP_PATH");
+   vtn_read_path_opt = os_get_option_secure_dup("MESA_SPIRV_READ_PATH");
 }
 
 nir_shader *
@@ -7229,16 +7232,15 @@ spirv_to_nir(const uint32_t *words, size_t word_count,
 
    _mesa_blake3_compute(words, word_count * sizeof(uint32_t), b->shader->info.source_blake3);
 
-   call_once(&spirv_env_paths_once, init_spirv_env_paths);
-
-   const char *dump_path = spirv_dump_path_cached;
+   util_call_once(&vtn_debug_paths_once, vtn_read_debug_paths);
+   const char *dump_path = vtn_dump_path_opt;
    if (dump_path) {
       char blake3_str[BLAKE3_HEX_LEN];
       _mesa_blake3_format(blake3_str, b->shader->info.source_blake3);
       vtn_dump_shader(b, dump_path, blake3_str);
    }
 
-   const char *read_path = spirv_read_path_cached;
+   const char *read_path = vtn_read_path_opt;
    if (!options->ignore_replacement && read_path) {
       struct spirv_to_nir_options replace_options = *options;
       replace_options.ignore_replacement = true;

@@ -140,14 +140,21 @@ tu_calc_frag_area(struct tu_cmd_buffer *cmd,
       width = 1u << util_logbase2(width);
       height = 1u << util_logbase2(height);
 
-      /* A fragment can't be larger than the area one density-map texel covers:
-       * 2^ceil(log2(floor(render size / density map size))) per axis.
+      /* A fragment can't be larger than the area one density-map texel covers.
+       * Use the texel size tu_fragment_density_map_sample() uses, including
+       * its MIN/MAX_FDM_TEXEL_SIZE clamp; without the lower clamp a density
+       * map close to the render size limited fragments to 1x1 and silently
+       * turned FDM off.
        */
       if (fdm) {
-         unsigned ratio_x = MAX2(fb->width / MAX2(fdm->vk.extent.width, 1u), 1u);
-         unsigned ratio_y = MAX2(fb->height / MAX2(fdm->vk.extent.height, 1u), 1u);
-         width = MIN2(width, util_next_power_of_two(ratio_x));
-         height = MIN2(height, util_next_power_of_two(ratio_y));
+         uint32_t shift_x = util_logbase2_ceil(
+            fb->width / MAX2(fdm->vk.extent.width, 1u));
+         uint32_t shift_y = util_logbase2_ceil(
+            fb->height / MAX2(fdm->vk.extent.height, 1u));
+         shift_x = CLAMP(shift_x, MIN_FDM_TEXEL_SIZE_LOG2, MAX_FDM_TEXEL_SIZE_LOG2);
+         shift_y = CLAMP(shift_y, MIN_FDM_TEXEL_SIZE_LOG2, MAX_FDM_TEXEL_SIZE_LOG2);
+         width = MIN2(width, 1u << shift_x);
+         height = MIN2(height, 1u << shift_y);
       }
 
       /* When FDM offset is enabled, the fragment area has to divide the
