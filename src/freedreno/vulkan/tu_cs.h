@@ -74,6 +74,8 @@ struct tu_draw_state {
 struct tu_bo_array {
    struct tu_bo **bos;
    uint32_t bo_count;
+   /* BOs kept by tu_cs_reset() for reuse, stored at bos[bo_count..]. */
+   uint32_t spare_count;
    uint32_t bo_capacity;
    uint32_t *start;
 };

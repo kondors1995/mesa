@@ -93,12 +93,12 @@ tu_cs_init_suballoc(struct tu_cs *cs, struct tu_device *device,
 void
 tu_cs_finish(struct tu_cs *cs)
 {
-   for (uint32_t i = 0; i < cs->read_only.bo_count; ++i) {
+   for (uint32_t i = 0; i < cs->read_only.bo_count + cs->read_only.spare_count; ++i) {
       TU_RMV(resource_destroy, cs->device, cs->read_only.bos[i]);
       tu_bo_finish(cs->device, cs->read_only.bos[i]);
    }
 
-   for (uint32_t i = 0; i < cs->read_write.bo_count; ++i) {
+   for (uint32_t i = 0; i < cs->read_write.bo_count + cs->read_write.spare_count; ++i) {
       TU_RMV(resource_destroy, cs->device, cs->read_write.bos[i]);
       tu_bo_finish(cs->device, cs->read_write.bos[i]);
    }
@@ -167,6 +167,25 @@ tu_cs_add_bo(struct tu_cs *cs, uint32_t size)
    assert(tu_cs_is_empty(cs));
 
    struct tu_bo_array *bos = cs->writeable ? &cs->read_write : &cs->read_only;
+
+   /* Reuse a BO kept by tu_cs_reset(): allocating a fresh one costs the
+    * kernel a zero-fill, a cache clean and a fault per page, every time a
+    * command buffer re-records more than one BO's worth.
+    */
+   while (bos->spare_count) {
+      struct tu_bo *spare = bos->bos[bos->bo_count];
+      if (spare->size >= size * sizeof(uint32_t)) {
+         bos->bo_count++;
+         bos->spare_count--;
+         cs->start = cs->cur = cs->reserved_end = static_cast<uint32_t *>(spare->map);
+         cs->end = cs->start + tu_sanitize_ib_size(spare->size / sizeof(uint32_t));
+         return VK_SUCCESS;
+      }
+      TU_RMV(resource_destroy, cs->device, spare);
+      tu_bo_finish(cs->device, spare);
+      bos->bos[bos->bo_count] = bos->bos[bos->bo_count + bos->spare_count - 1];
+      bos->spare_count--;
+   }
 
    /* grow cs->bos if needed */
    if (bos->bo_count == bos->bo_capacity) {
@@ -566,20 +585,18 @@ tu_cs_reset(struct tu_cs *cs)
       return;
    }
 
-   for (uint32_t i = 0; i + 1 < cs->read_only.bo_count; ++i) {
-      TU_RMV(resource_destroy, cs->device, cs->read_only.bos[i]);
-      tu_bo_finish(cs->device, cs->read_only.bos[i]);
-   }
-
-   for (uint32_t i = 0; i + 1 < cs->read_write.bo_count; ++i) {
-      TU_RMV(resource_destroy, cs->device, cs->read_write.bos[i]);
-      tu_bo_finish(cs->device, cs->read_write.bos[i]);
-   }
-
    assert(!cs->writeable);
 
+   /* Keep every BO: the last one stays current, the others become spares
+    * that tu_cs_add_bo() reuses before allocating.
+    */
    if (cs->read_only.bo_count) {
-      cs->read_only.bos[0] = cs->read_only.bos[cs->read_only.bo_count - 1];
+      struct tu_bo **b = cs->read_only.bos;
+      uint32_t last = cs->read_only.bo_count - 1;
+      struct tu_bo *cur = b[last];
+      b[last] = b[0];
+      b[0] = cur;
+      cs->read_only.spare_count += last;
       cs->read_only.bo_count = 1;
 
       cs->start = cs->cur = cs->reserved_end = static_cast<uint32_t *>(cs->read_only.bos[0]->map);
@@ -588,7 +605,12 @@ tu_cs_reset(struct tu_cs *cs)
    }
 
    if (cs->read_write.bo_count) {
-      cs->read_write.bos[0] = cs->read_write.bos[cs->read_write.bo_count - 1];
+      struct tu_bo **b = cs->read_write.bos;
+      uint32_t last = cs->read_write.bo_count - 1;
+      struct tu_bo *cur = b[last];
+      b[last] = b[0];
+      b[0] = cur;
+      cs->read_write.spare_count += last;
       cs->read_write.bo_count = 1;
 
       cs->read_write.start = static_cast<uint32_t *>(cs->read_write.bos[0]->map);
