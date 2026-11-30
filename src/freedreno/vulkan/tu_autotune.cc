@@ -1835,6 +1835,30 @@ tu_autotune::cmd_buf_ctx::generate_rp_key(const struct tu_render_pass *pass,
    return key;
 }
 
+/* A large RP that clears every attachment and loads none writes each attachment
+ * twice in SYSMEM (clear, then draws), but only once in GMEM where the clear is
+ * on-chip, so GMEM is the better default even with only a few draws.
+ */
+static bool
+small_rp_clears_everything(const struct tu_cmd_buffer *cmd)
+{
+   const struct tu_render_pass *pass = cmd->state.pass;
+   const VkRect2D *area = &cmd->state.render_areas[0];
+
+   if (!pass->attachment_count || cmd->state.per_layer_render_area ||
+       (uint64_t)area->extent.width * area->extent.height < (1u << 20))
+      return false;
+
+   for (uint32_t i = 0; i < pass->attachment_count; i++) {
+      const struct tu_render_pass_attachment *att = &pass->attachments[i];
+      if (!att->gmem)
+         continue;
+      if (att->load || att->load_stencil || !att->clear_mask)
+         return false;
+   }
+   return true;
+}
+
 tu_autotune::render_mode
 tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx, rp_key_opt key_opt)
 {
@@ -1910,8 +1934,11 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
       return forced("Autotuner is disabled", default_mode);
    if (simultaneous_use)
       return forced("VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT", default_mode);
-   if (ignore_small_rp)
+   if (ignore_small_rp) {
+      if (small_rp_clears_everything(cmd_buffer))
+         return forced("Small RP that clears all attachments", render_mode::GMEM);
       return forced("Too few draws to tune", default_mode);
+   }
 
    /* We can return early with the decision based on the draw call count, instead of needing to hash the renderpass
     * instance and look up the history, which is far more expensive.
