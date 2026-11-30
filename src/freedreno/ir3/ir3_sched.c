@@ -73,6 +73,7 @@
 
 struct ir3_sched_ctx {
    struct ir3_compiler *compiler;
+   bool sched_pressure;
    struct ir3_block *block; /* the current block */
    struct dag *dag;
 
@@ -919,9 +920,15 @@ choose_instr(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes)
    if (chosen)
       return chosen->instr;
 
-   chosen = choose_instr_dec(ctx, notes, true);
-   if (chosen)
-      return chosen->instr;
+   /* Deferring (ss)/(sy) consumers makes the fallback pick
+    * pressure-increasing instructions to hide latency, so skip it when
+    * scheduling for pressure.
+    */
+   if (!ctx->sched_pressure) {
+      chosen = choose_instr_dec(ctx, notes, true);
+      if (chosen)
+         return chosen->instr;
+   }
 
    chosen = choose_instr_dec(ctx, notes, false);
    if (chosen)
@@ -1289,6 +1296,7 @@ ir3_sched(struct ir3 *ir)
    struct ir3_sched_ctx *ctx = rzalloc(NULL, struct ir3_sched_ctx);
 
    ctx->compiler = ir->compiler;
+   ctx->sched_pressure = ir->sched_pressure;
 
    foreach_block (block, &ir->block_list) {
       foreach_instr (instr, &block->instr_list) {

@@ -693,6 +693,9 @@ struct ir3 {
    unsigned block_count;
 #endif
    unsigned instr_count;
+
+   /* Pre-RA scheduler prefers register pressure over latency hiding. */
+   bool sched_pressure;
 };
 
 struct ir3_array {
