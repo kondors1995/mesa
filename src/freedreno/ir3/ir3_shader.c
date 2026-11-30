@@ -681,6 +681,31 @@ create_variant(struct ir3_shader *shader, const struct ir3_shader_key *key,
    if (!compile_variant(shader, v))
       goto fail;
 
+   /* The latency-oriented schedule can leave a fragment shader just past a
+    * register footprint wave threshold (e.g. 3DMark Sling Shot's lighting
+    * shaders: 38 live scalars -> 8 waves on a640, where 32 would give 12).
+    * Retry with a pressure-first schedule and keep it only when it reaches
+    * more waves.
+    */
+   if (v->type == MESA_SHADER_FRAGMENT &&
+       v->info.max_waves <
+          ir3_get_reg_independent_max_waves(v, v->info.double_threadsize)) {
+      struct ir3_shader_variant *p = alloc_variant(shader, key, NULL, mem_ctx);
+      if (p) {
+         p->disasm_info.write_disasm = write_disasm;
+         p->sched_pressure = true;
+         ir3_const_state_mut(p)->num_app_ubos = const_state->num_app_ubos;
+         if (compile_variant(shader, p) &&
+             p->info.max_waves * (p->info.double_threadsize ? 2 : 1) >
+                v->info.max_waves * (v->info.double_threadsize ? 2 : 1)) {
+            ralloc_free(v);
+            v = p;
+         } else {
+            ralloc_free(p);
+         }
+      }
+   }
+
    if (needs_binning_variant(v) && !compile_variant(shader, v->binning))
       goto fail;
 

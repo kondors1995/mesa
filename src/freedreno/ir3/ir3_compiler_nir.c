@@ -6177,6 +6177,7 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
    /* At this point, all the dead code should be long gone: */
    assert(!IR3_PASS(ir, ir3_dce, so));
 
+   ir->sched_pressure = so->sched_pressure;
    ret = ir3_sched(ir);
    if (ret) {
       DBG("SCHED failed!");

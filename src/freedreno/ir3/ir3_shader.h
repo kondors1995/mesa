@@ -678,6 +678,11 @@ struct ir3_shader_variant {
     * which is pointed to by so->binning:
     */
    bool binning_pass;
+
+   /* Pre-RA scheduled for register pressure rather than latency, see
+    * create_variant().
+    */
+   bool sched_pressure;
    //	union {
    struct ir3_shader_variant *binning;
    struct ir3_shader_variant *nonbinning;
