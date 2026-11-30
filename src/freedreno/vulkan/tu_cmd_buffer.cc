@@ -2263,6 +2263,29 @@ tu6_emit_gmem_resolves(struct tu_cmd_buffer *cmd,
  * the cond that we set up at the start of the tile (or reset just before
  * calling tile_store_cs) is still in place.
  */
+/* A depth/stencil attachment that was loaded and never written in the pass
+ * still matches memory, so its tile store can be skipped.
+ */
+static bool
+tu_ds_store_skippable(const struct tu_cmd_buffer *cmd, uint32_t a)
+{
+   const struct tu_render_pass *pass = cmd->state.pass;
+   const struct tu_render_pass_attachment *att = &pass->attachments[a];
+
+   if (cmd->state.rp.ds_written || pass->subpass_count != 1 || pass->has_fdm ||
+       cmd->state.suspending || cmd->state.resuming ||
+       pass->subpasses[0].depth_stencil_attachment.attachment != a ||
+       att->clear_mask)
+      return false;
+
+   const struct util_format_description *desc =
+      vk_format_description(att->format);
+   bool has_depth = util_format_has_depth(desc);
+   bool has_stencil = util_format_has_stencil(desc) ||
+                      att->format == VK_FORMAT_S8_UINT;
+   return (!has_depth || att->load) && (!has_stencil || att->load_stencil);
+}
+
 template <chip CHIP>
 static void
 tu6_emit_gmem_stores(struct tu_cmd_buffer *cmd,
@@ -2303,6 +2326,8 @@ tu6_emit_gmem_stores(struct tu_cmd_buffer *cmd,
       const struct tu_render_pass_attachment *att = &pass->attachments[a];
       /* Note: att->cond_store_allowed implies at least one of att->store_* set */
       if (pass->attachments[a].gmem && att->last_subpass_idx == subpass_idx) {
+         if (tu_ds_store_skippable(cmd, a))
+            continue;
          if (!scissor_emitted && !per_layer_render_area) {
             tu6_emit_blit_scissor(cmd, cs, 0, true);
             scissor_emitted = true;
@@ -6911,6 +6936,7 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
 
    struct tu_render_pass_state *dst = &cmd->state.rp;
    dst->xfb_used |= src->xfb_used;
+   dst->ds_written |= src->ds_written;
    dst->has_tess |= src->has_tess;
    dst->has_prim_generated_query_in_rp |= src->has_prim_generated_query_in_rp;
    dst->has_vtx_stats_query_in_rp |= src->has_vtx_stats_query_in_rp;
@@ -7061,6 +7087,10 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
    VkResult result;
 
    assert(commandBufferCount > 0);
+
+   /* Draws in secondaries aren't tracked. */
+   if (cmd->state.pass)
+      cmd->state.rp.ds_written = true;
 
    /* Emit any pending flushes. */
    if (cmd->state.pass) {
@@ -9717,6 +9747,10 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
    }
 
    tu_cs_sanity_check(cs);
+
+   if (tu6_writes_depth(cmd, cmd->vk.dynamic_graphics_state.ds.depth.test_enable) ||
+       tu6_writes_stencil(cmd))
+      rp->ds_written = true;
 
    /* There are too many graphics dirty bits to list here, so just list the
     * bits to preserve instead. The only things not emitted here are

@@ -5496,6 +5496,12 @@ tu_CmdClearAttachments(VkCommandBuffer commandBuffer,
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
 
+   for (uint32_t i = 0; i < attachmentCount; i++) {
+      if (pAttachments[i].aspectMask &
+          (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
+         cmd->state.rp.ds_written = true;
+   }
+
    /* VK_QCOM_render_pass_transform: rects are in the logical space. */
    VkClearRect rpt_rects_small[16];
    VkClearRect *rpt_rects = NULL;
