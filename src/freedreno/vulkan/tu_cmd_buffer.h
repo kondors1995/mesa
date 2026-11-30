@@ -322,6 +322,8 @@ struct tu_tess_params {
 struct tu_render_pass_state
 {
    bool xfb_used;
+   /* Some draw or clear in the pass may write depth/stencil. */
+   bool ds_written;
    bool has_tess;
    bool has_prim_generated_query_in_rp;
    bool has_vtx_stats_query_in_rp;
