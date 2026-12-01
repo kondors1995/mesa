@@ -348,10 +348,8 @@ droid_create_surface(_EGLDisplay *disp, EGLint type, _EGLConfig *conf,
          goto cleanup_surface;
       }
 
-      if(!dri2_dpy->kopper && droid_window_connect(window)) {
-         _eglError(EGL_BAD_NATIVE_WINDOW, "droid_create_surface");
-         goto cleanup_surface;
-      }
+      /* No native_window_api_connect here: as a system driver we are loaded by
+       * Android's libEGL, which has already connected the window. */
    }
 
    config = dri2_get_dri_config(dri2_conf, type, dri2_surf->base.GLColorspace);
@@ -403,9 +401,6 @@ droid_destroy_surface(_EGLDisplay *disp, _EGLSurface *surf)
    if (dri2_surf->base.Type == EGL_WINDOW_BIT) {
       if (dri2_surf->buffer)
          droid_window_cancel_buffer(dri2_surf);
-
-      if(!dri2_dpy->kopper)
-         droid_window_disconnect(dri2_surf->window);
 
       ANativeWindow_release(dri2_surf->window);
    }
