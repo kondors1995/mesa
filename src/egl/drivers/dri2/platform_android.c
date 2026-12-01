@@ -1114,7 +1114,7 @@ droid_open_device_kgsl(_EGLDisplay *disp, bool swrast)
    }
 
    dri2_dpy->driver_name = strdup(driver_name);
-   dri2_dpy->loader_extensions = droid_image_loader_extensions;
+   dri2_dpy->loader_funcs = &droid_image_loader_funcs;
 
    if (!dri2_create_screen(disp)) {
       _eglLog(_EGL_WARNING, "DRI2: Failed to create screen");
