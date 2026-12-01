@@ -818,6 +818,15 @@ loader_get_driver_for_fd(int fd)
          return strdup(override);
    }
 
+#ifdef HAVE_FREEDRENO_KGSL
+   /* KGSL is not a DRM device: recognise its node directly. */
+   struct stat fd_stat, kgsl_stat;
+   if (fstat(fd, &fd_stat) == 0 && S_ISCHR(fd_stat.st_mode) &&
+       stat("/dev/kgsl-3d0", &kgsl_stat) == 0 &&
+       fd_stat.st_rdev == kgsl_stat.st_rdev)
+      return strdup("kgsl");
+#endif
+
 #if defined(USE_DRICONF)
    driver = loader_get_dri_config_driver(fd);
    if (driver)
