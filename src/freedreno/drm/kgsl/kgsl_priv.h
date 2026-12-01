@@ -29,6 +29,9 @@ struct kgsl_pipe {
     uint32_t gmem_size;
     uint64_t gmem_base;
     uint32_t queue_id;
+    /* KGSL only reports the worst reset since the last query; keep counts for
+     * FD_CTX_FAULTS / FD_GLOBAL_FAULTS. */
+    uint64_t ctx_faults, global_faults;
 };
 FD_DEFINE_CAST(fd_pipe, kgsl_pipe);
 

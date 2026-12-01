@@ -64,6 +64,8 @@ kgsl_get_prop(int fd, unsigned int type, void *value, size_t size)
    return kgsl_pipe_safe_ioctl(fd, IOCTL_KGSL_DEVICE_GETPROPERTY, &getprop);
 }
 
+static int kgsl_reset_status(struct fd_pipe *pipe, enum fd_reset_status *status);
+
 static int
 kgsl_pipe_get_param(struct fd_pipe *pipe, enum fd_param_id param,
                     uint64_t *value)
@@ -99,6 +101,22 @@ kgsl_pipe_get_param(struct fd_pipe *pipe, enum fd_param_id param,
       return -1;
    case FD_TIMESTAMP:
       return -1;
+   case FD_CTX_FAULTS: {
+      enum fd_reset_status st;
+      if (!kgsl_reset_status(pipe, &st)) {
+         if (st == FD_RESET_GUILTY) {
+            kgsl_pipe->ctx_faults++;
+            kgsl_pipe->global_faults++;
+         } else if (st == FD_RESET_INNOCENT || st == FD_RESET_UNKNOWN) {
+            kgsl_pipe->global_faults++;
+         }
+      }
+      *value = kgsl_pipe->ctx_faults;
+      return 0;
+   }
+   case FD_GLOBAL_FAULTS:
+      *value = kgsl_pipe->global_faults;
+      return 0;
    default:
       ERROR_MSG("invalid param id: %d", param);
       return -1;
