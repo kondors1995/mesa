@@ -792,6 +792,24 @@ fd_gmem_render_tiles(struct fd_batch *batch)
    if (pfb->zsbuf.texture && pfb->zsbuf.first_layer < pfb->zsbuf.last_layer)
       sysmem = true;
 
+   /* mem<->gmem blits work in 16x4 blocks. Our own layouts pad the last level
+    * to 4 rows, but external (gralloc/dma-buf) linear layouts keep their exact
+    * height, so GMEM load/store would touch rows past the end of the buffer
+    * (GPU page faults). Render those in bypass, like turnip's need_y2_align.
+    */
+   if (ctx->emit_sysmem_prep) {
+      for (unsigned i = 0; i <= pfb->nr_cbufs; i++) {
+         struct pipe_surface *psurf = i < pfb->nr_cbufs ? &pfb->cbufs[i] : &pfb->zsbuf;
+         if (!psurf->texture)
+            continue;
+         struct fd_resource *rsc = fd_resource(psurf->texture);
+         if (rsc->layout.explicit_layout &&
+             !fd_resource_tile_mode(psurf->texture, psurf->level) &&
+             u_minify(psurf->texture->height0, psurf->level) % 4)
+            sysmem = true;
+      }
+   }
+
    /* Tessellation doesn't seem to support tiled rendering so fall back to
     * bypass.
     */
