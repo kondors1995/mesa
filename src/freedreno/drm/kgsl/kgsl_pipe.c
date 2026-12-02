@@ -1,3 +1,5 @@
+#include <stdio.h>
+
 #include "kgsl_priv.h"
 #include "freedreno_ringbuffer_sp.h"
 
@@ -92,13 +94,24 @@ kgsl_pipe_get_param(struct fd_pipe *pipe, enum fd_param_id param,
        */
       *value = kgsl_pipe->dev_id.gpu_id >= 400 ? 4 : 1;
       return 0;
-   case FD_MAX_FREQ:
-      /* Explicity fault on MAX_FREQ as we don't have a way to convert
-       * timestamp values from KGSL into time values. If we use the default
-       * path an error message would be generated when this is simply an
-       * unsupported feature.
+   case FD_MAX_FREQ: {
+      /* freedreno only needs this to be non-zero to expose timer queries
+       * (GPU-side timestamps come from CP_ALWAYS_ON_COUNTER, converted at the
+       * fixed always-on rate), plus the informational max clock. KGSL has no
+       * property for it; apps cannot read the sysfs node under SELinux.
        */
-      return -1;
+      FILE *f = fopen("/sys/class/kgsl/kgsl-3d0/max_gpuclk", "r");
+      unsigned long long hz = 0;
+      if (f) {
+         if (fscanf(f, "%llu", &hz) != 1)
+            hz = 0;
+         fclose(f);
+      }
+      /* shortcut: unknown clock reported as 1 Hz when sysfs is unreadable,
+       * replace with a KGSL query if one becomes available */
+      *value = hz ? hz : 1;
+      return 0;
+   }
    case FD_TIMESTAMP:
       return -1;
    case FD_CTX_FAULTS: {
