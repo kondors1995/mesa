@@ -108,6 +108,8 @@ kgsl_bo_map(struct fd_bo *bo)
 
 static int kgsl_bo_dmabuf(struct fd_bo *bo) {
     struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
+    if (kgsl_bo->bo_type != KGSL_BO_IMPORT)
+        return -1; /* KGSL-native allocation: no dma-buf behind it */
     return os_dupfd_cloexec(kgsl_bo->import_fd);
 }
 
@@ -181,6 +183,8 @@ kgsl_bo_from_dmabuf(struct fd_device *dev, int fd)
     }
 
     bo = fd_bo_from_handle(dev, req.id, 0);
+    if (!bo)
+        return NULL;
 
     struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
     kgsl_bo->bo_type = KGSL_BO_IMPORT;
@@ -282,14 +286,12 @@ kgsl_bo_new(struct fd_device *dev, uint32_t size, uint32_t flags)
     }
 
     bo = kgsl_bo_from_handle(dev, size, req.id);
-
-    struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
-    kgsl_bo->bo_type = KGSL_BO_NATIVE;
-
     if (!bo) {
         ERROR_MSG("Failed to allocate buffer object");
         return NULL;
     }
+
+    to_kgsl_bo(bo)->bo_type = KGSL_BO_NATIVE;
 
     return bo;
 }

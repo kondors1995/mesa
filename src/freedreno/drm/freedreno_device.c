@@ -82,7 +82,7 @@ fd_device_new(int fd)
    }
 
    if (!dev) {
-      INFO_MSG("unsupported device: %s", version->name);
+      INFO_MSG("unsupported device: %s", version ? version->name : "(no drm version)");
       goto out;
    }
 

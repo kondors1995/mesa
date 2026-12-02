@@ -96,16 +96,17 @@ flush_submit_list(struct list_head *submit_list)
         int fd = timestamp_to_fd(pipe, req.timestamp);
         if (fd < 0) {
             ERROR_MSG("Failed to create sync file for timestamp (%s)", strerror(errno));
+            ret = -1;
             goto fail;
         }
 
         fd_submit->out_fence->fence_fd = fd;
     }
 
+fail:
     if (fd_submit->in_fence_fd != -1)
         close(fd_submit->in_fence_fd);
 
-fail:
     /* Keep merged submits alive until KGSL has consumed the command list and,
      * on success, populated the shared kernel timestamp.  Dropping them before
      * IOCTL_KGSL_GPU_COMMAND can free BOs that the command stream still uses.

@@ -147,7 +147,9 @@ static int
 kgsl_pipe_wait(struct fd_pipe *pipe, const struct fd_fence *fence, uint64_t timeout)
 {
     struct kgsl_pipe *kgsl_pipe = to_kgsl_pipe(pipe);
-    return wait_timestamp_safe(pipe->dev->fd, kgsl_pipe->queue_id, fence->kfence, timeout);
+    /* fd_pipe_wait_timeout() is in ns, KGSL takes ms (UINT32_MAX ~ forever) */
+    uint64_t timeout_ms = MIN2(DIV_ROUND_UP(timeout, 1000000), UINT32_MAX);
+    return wait_timestamp_safe(pipe->dev->fd, kgsl_pipe->queue_id, fence->kfence, timeout_ms);
 }
 
 static void

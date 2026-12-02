@@ -156,7 +156,8 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
    
    /* TODO: Actually find a way to detect a Qualcomm vendor allocated buffer */
    /* This UBWC flag was introduced in a5xx. */
-   bool ubwc = hnd->handle->data[hnd->handle->numFds + 1] & 0x08000000;
+   bool ubwc = hnd->handle->numInts >= 2 &&
+               (hnd->handle->data[hnd->handle->numFds + 1] & 0x08000000);
    out->modifier = ubwc ? DRM_FORMAT_MOD_QCOM_COMPRESSED : DRM_FORMAT_MOD_LINEAR;
 #endif
 
