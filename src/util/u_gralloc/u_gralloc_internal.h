@@ -23,6 +23,9 @@ struct u_gralloc_ops {
                                 struct u_gralloc_buffer_color_info *out);
    int (*get_front_rendering_usage)(struct u_gralloc *gralloc,
                                     uint64_t *out_usage);
+   int (*set_front_rendering)(struct u_gralloc *gralloc,
+                              struct u_gralloc_buffer_handle *hnd,
+                              bool enable);
    int (*destroy)(struct u_gralloc *gralloc);
 };
 

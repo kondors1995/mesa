@@ -163,6 +163,15 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
    return 0;
 }
 
+/* No extra usage: the QTI mapper rejects AHARDWAREBUFFER_USAGE_FRONT_BUFFER
+ * and the blob front-renders into ordinary (UBWC) window buffers. */
+static int
+front_rendering_usage(struct u_gralloc *gralloc, uint64_t *out_usage)
+{
+   *out_usage = 0;
+   return 0;
+}
+
 static int
 destroy(struct u_gralloc *gralloc)
 {
@@ -194,6 +203,7 @@ u_gralloc_fallback_create()
    }
 
    gr->base.ops.get_buffer_basic_info = fallback_gralloc_get_buffer_info;
+   gr->base.ops.get_front_rendering_usage = front_rendering_usage;
    gr->base.ops.destroy = destroy;
 
    mesa_logi("Using fallback gralloc implementation");

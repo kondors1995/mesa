@@ -30,6 +30,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -188,6 +189,22 @@ droid_window_dequeue_buffer(struct dri2_egl_surface *dri2_surf)
 
    dri2_surf->in_fence_fd = fence_fd;
 
+   /* Tell the QTI composer about the shared buffer, as the blob does, so it
+    * can let a command-mode panel auto-refresh from it. */
+   struct dri2_egl_display *dri2_dpy = dri2_egl_display(dri2_surf->base.Resource.Display);
+   bool shared = dri2_surf->base.ActiveRenderBuffer == EGL_SINGLE_BUFFER;
+   struct u_gralloc_buffer_handle hnd = {.handle = dri2_surf->buffer->handle};
+   if (shared && dri2_surf->single_buffer != dri2_surf->buffer) {
+      int ret = u_gralloc_set_front_rendering(dri2_dpy->gralloc, &hnd, true);
+      _eglLog(_EGL_DEBUG, "%s: single buffer mode on %p: %d", __func__,
+              dri2_surf->buffer, ret);
+      if (!ret)
+         dri2_surf->single_buffer = dri2_surf->buffer;
+   } else if (!shared && dri2_surf->single_buffer == dri2_surf->buffer) {
+      u_gralloc_set_front_rendering(dri2_dpy->gralloc, &hnd, false);
+      dri2_surf->single_buffer = NULL;
+   }
+
    /* Record all the buffers created by ANativeWindow and update back buffer
     * for updating buffer's age in swap_buffers.
     */
@@ -300,8 +317,8 @@ droid_set_shared_buffer_mode(_EGLDisplay *disp, _EGLSurface *surf, bool mode)
 
    if (ANativeWindow_setUsage(window, dri2_surf->gralloc_usage)) {
       _eglLog(_EGL_WARNING,
-              "failed ANativeWindow_setUsage(window=%p, usage=%u)", window,
-              dri2_surf->gralloc_usage);
+              "failed ANativeWindow_setUsage(window=%p, usage=0x%" PRIx64 ")",
+              window, dri2_surf->gralloc_usage);
       return false;
    }
 

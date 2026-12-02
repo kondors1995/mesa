@@ -288,7 +288,7 @@ struct dri2_egl_display {
 #ifdef HAVE_ANDROID_PLATFORM
    struct u_gralloc *gralloc;
    /* gralloc vendor usage bit for front rendering */
-   uint32_t front_rendering_usage;
+   uint64_t front_rendering_usage;
    bool has_native_fence_fd;
    bool pure_swrast;
 #endif
@@ -379,7 +379,9 @@ struct dri2_egl_surface {
       uint64_t id;
    } *color_buffers, *back;
    bool dri_image_back_cached;
-   uint32_t gralloc_usage;
+   uint64_t gralloc_usage;
+   /* buffer flagged single-buffer in gralloc metadata (shared buffer mode) */
+   const void *single_buffer;
 #endif
 
    /* surfaceless and device */
