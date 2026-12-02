@@ -822,6 +822,9 @@ droid_get_capability(void *loaderPrivate, enum dri_loader_cap cap)
    switch (cap) {
    case DRI_LOADER_CAP_RGBA_ORDERING:
       return 1;
+   case DRI_LOADER_CAP_FP16:
+      /* gralloc allocates RGBA_FP16 window buffers (wide colour / HDR) */
+      return 1;
    default:
       return 0;
    }
@@ -849,6 +852,9 @@ droid_add_configs_for_visuals(_EGLDisplay *disp)
       {HAL_PIXEL_FORMAT_RGBA_8888, PIPE_FORMAT_RGBA8888_UNORM},
       {HAL_PIXEL_FORMAT_RGBX_8888, PIPE_FORMAT_RGBX8888_UNORM},
       {HAL_PIXEL_FORMAT_RGB_565, PIPE_FORMAT_B5G6R5_UNORM},
+      /* Wide colour gamut / HDR: HWUI and SurfaceFlinger look for these. */
+      {HAL_PIXEL_FORMAT_RGBA_1010102, PIPE_FORMAT_R10G10B10A2_UNORM},
+      {HAL_PIXEL_FORMAT_RGBA_FP16, PIPE_FORMAT_R16G16B16A16_FLOAT},
       /* This must be after HAL_PIXEL_FORMAT_RGBA_8888, we only keep BGRA
        * visual if it turns out RGBA visual is not available.
        */
