@@ -113,6 +113,12 @@ struct fd_resource {
    /* buffer range that has been initialized */
    struct util_range valid_buffer_range;
    bool valid;
+
+   /* EGL_KHR_partial_update: bounding box (top-left origin, inclusive) of the
+    * region the client will render this frame; tiles outside it are skipped.
+    */
+   bool damage_valid;
+   struct pipe_scissor_state damage;
    struct renderonly_scanout *scanout;
 
    /* reference to the resource holding stencil data for a z32_s8 texture */

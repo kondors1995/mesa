@@ -652,8 +652,26 @@ render_tiles(struct fd_batch *batch, struct fd_gmem_stateobj *gmem) assert_dt
    if (batch->restore)
       ctx->stats.batch_restore++;
 
+   /* EGL_KHR_partial_update: the client only renders inside the damage
+    * region and content outside it must be preserved, so tiles that miss it
+    * entirely need no restore, draw or resolve. Not with queries active,
+    * whose per-tile accumulation expects every tile.
+    */
+   const struct pipe_scissor_state *damage = NULL;
+   struct pipe_framebuffer_state *pfb = &batch->framebuffer;
+   if (pfb->nr_cbufs == 1 && pfb->cbufs[0].texture &&
+       fd_resource(pfb->cbufs[0].texture)->damage_valid &&
+       !batch->query_providers_used && list_is_empty(&ctx->acc_active_queries))
+      damage = &fd_resource(pfb->cbufs[0].texture)->damage;
+
    for (i = 0; i < (gmem->nbins_x * gmem->nbins_y); i++) {
       struct fd_tile *tile = &gmem->tile[i];
+
+      if (damage &&
+          (tile->xoff > damage->maxx || tile->yoff > damage->maxy ||
+           tile->xoff + tile->bin_w <= damage->minx ||
+           tile->yoff + tile->bin_h <= damage->miny))
+         continue;
 
       trace_start_tile(&batch->trace, batch->gmem, tile->bin_h, tile->yoff, tile->bin_w,
                        tile->xoff);

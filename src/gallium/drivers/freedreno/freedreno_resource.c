@@ -1848,6 +1848,39 @@ fd_memobj_destroy(struct pipe_screen *pscreen,
    free(pmemobj);
 }
 
+static void
+fd_resource_set_damage_region(struct pipe_screen *pscreen,
+                              struct pipe_resource *prsc, unsigned int nrects,
+                              const struct pipe_box *rects)
+{
+   struct fd_resource *rsc = fd_resource(prsc);
+   int w = prsc->width0, h = prsc->height0;
+   int minx = w, miny = h, maxx = -1, maxy = -1;
+
+   /* EGL damage rects use a bottom-left origin; tiles are top-left. */
+   for (unsigned i = 0; i < nrects; i++) {
+      int x0 = MAX2(rects[i].x, 0);
+      int x1 = MIN2(rects[i].x + rects[i].width, w) - 1;
+      int y0 = MAX2(h - (rects[i].y + rects[i].height), 0);
+      int y1 = MIN2(h - rects[i].y, h) - 1;
+      if (x1 < x0 || y1 < y0)
+         continue;
+      minx = MIN2(minx, x0);
+      miny = MIN2(miny, y0);
+      maxx = MAX2(maxx, x1);
+      maxy = MAX2(maxy, y1);
+   }
+
+   /* No rects (or only empty ones) means the whole surface. */
+   rsc->damage_valid = nrects && maxx >= 0;
+   if (rsc->damage_valid) {
+      rsc->damage.minx = minx;
+      rsc->damage.miny = miny;
+      rsc->damage.maxx = maxx;
+      rsc->damage.maxy = maxy;
+   }
+}
+
 void
 fd_resource_screen_init(struct pipe_screen *pscreen)
 {
@@ -1862,6 +1895,8 @@ fd_resource_screen_init(struct pipe_screen *pscreen)
    pscreen->resource_get_handle = fd_resource_get_handle;
    pscreen->resource_get_param = fd_resource_get_param;
    pscreen->resource_destroy = u_transfer_helper_resource_destroy;
+   if (is_a6xx(screen))
+      pscreen->set_damage_region = fd_resource_set_damage_region;
 
    pscreen->transfer_helper =
       u_transfer_helper_create(&transfer_vtbl,
