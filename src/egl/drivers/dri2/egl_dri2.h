@@ -373,7 +373,12 @@ struct dri2_egl_surface {
    struct {
       struct ANativeWindowBuffer *buffer;
       int age;
+      /* Imported image for this buffer, kept across frames (KGSL has no
+       * dma-buf handle dedup, so re-importing every frame remaps the BO). */
+      struct dri_image *dri_image;
+      uint64_t id;
    } *color_buffers, *back;
+   bool dri_image_back_cached;
    uint32_t gralloc_usage;
 #endif
 
