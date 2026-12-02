@@ -192,6 +192,8 @@ compute_lrz_state(struct fd6_emit *emit) assert_dt
       memset(&lrz, 0, sizeof(lrz));
    }
 
+   lrz.fc = emit->ctx->screen->gen == 6 && lrz.enable && rsc->lrz_fc_valid;
+
    lrz.z_mode = compute_ztest_mode(emit, rsc->lrz_valid);
 
    /* Once we start writing to the real depth buffer, we lock in the
@@ -234,7 +236,7 @@ build_lrz(struct fd6_emit *emit) assert_dt
                .greater = lrz.direction == FD_LRZ_GREATER,
                .z_write_enable = lrz.test,
                .z_bounds_enable = lrz.z_bounds_enable,
-               .fc_enable = false,   /* a6xx only */
+               .fc_enable = lrz.fc,   /* a6xx only */
                .disable_on_wrong_dir = false,  /* a6xx only */
       ))
       .add(A6XX_RB_LRZ_CNTL(.enable = lrz.enable, ))

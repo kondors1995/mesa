@@ -157,6 +157,10 @@ struct fd_resource {
    /* LRZ */
    struct fdl_lrz_layout lrz_layout;
    bool lrz_valid : 1;
+   /* A6XX: the LRZ fast-clear buffer was set by the last LRZ clear, so draws
+    * may enable GRAS_LRZ_CNTL.FC_ENABLE.
+    */
+   bool lrz_fc_valid : 1;
    enum fd_lrz_direction lrz_direction : 2;
    struct fd_bo *lrz;
 };

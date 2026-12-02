@@ -673,6 +673,13 @@ fd6_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
 
       zsbuf->lrz_valid = true;
       zsbuf->lrz_direction = FD_LRZ_UNKNOWN;
+      /* A6XX has no LRZ clear value register: a fast-cleared block reads as
+       * 0.0 or 1.0, so only those depths can be fast-cleared.
+       */
+      zsbuf->lrz_fc_valid = ctx->screen->gen == 6 && !FD_DBG(NOLRZFC) &&
+                            zsbuf->lrz_layout.lrz_fc_size &&
+                            fdl6_lrz_fc_fully_covered(&zsbuf->lrz_layout) &&
+                            (depth == 0.0 || depth == 1.0);
       subpass->clear_depth = depth;
       subpass->fast_cleared |= FD_BUFFER_LRZ;
 

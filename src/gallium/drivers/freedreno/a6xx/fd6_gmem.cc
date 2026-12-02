@@ -412,7 +412,13 @@ emit_lrz_clears(struct fd_batch *batch)
          fd6_set_rb_dbg_eco_mode<CHIP>(ctx, cs, true);
       }
 
-      if (lrzfc_enabled<CHIP>(zsbuf)) {
+      if (CHIP == A6XX && zsbuf->lrz_fc_valid) {
+         /* LRZ_CLEAR with FC_ENABLE resets the fast-clear buffer */
+         emit_lrz<CHIP>(cs, batch, subpass);
+         fd_pkt4(cs, 1)
+            .add(GRAS_LRZ_CNTL(CHIP, .enable = true, .fc_enable = true));
+         fd6_event_write<CHIP>(ctx, cs, FD_LRZ_CLEAR);
+      } else if (lrzfc_enabled<CHIP>(zsbuf)) {
          emit_lrz<CHIP>(cs, batch, subpass);
          fd_pkt4(cs, 1)
             .add(GRAS_LRZ_DEPTH_CLEAR(CHIP, subpass->clear_depth));
