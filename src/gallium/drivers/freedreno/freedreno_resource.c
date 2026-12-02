@@ -824,8 +824,10 @@ resource_transfer_map_unsync(struct pipe_context *pctx,
             box->x / util_format_get_blockwidth(format) * rsc->layout.cpp +
             fd_resource_offset(rsc, level, box->z);
 
-   if (usage & PIPE_MAP_WRITE)
+   if (usage & PIPE_MAP_WRITE) {
       rsc->valid = true;
+      rsc->stencil_undefined = false;
+   }
 
    return buf + offset;
 }
@@ -1396,6 +1398,7 @@ fd_resource_allocate_and_resolve(struct pipe_screen *pscreen,
    }
 
    rsc->internal_format = format;
+   rsc->stencil_undefined = format == PIPE_FORMAT_Z24_UNORM_S8_UINT;
 
    if (prsc->target == PIPE_BUFFER) {
       assert(prsc->format == PIPE_FORMAT_R8_UNORM);
@@ -1679,6 +1682,7 @@ fd_invalidate_resource(struct pipe_context *pctx,
    }
 
    rsc->valid = false;
+   rsc->stencil_undefined = prsc->format == PIPE_FORMAT_Z24_UNORM_S8_UINT;
 }
 
 static enum pipe_format

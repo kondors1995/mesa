@@ -113,6 +113,10 @@ struct fd_resource {
    /* buffer range that has been initialized */
    struct util_range valid_buffer_range;
    bool valid;
+   /* Packed Z24S8 whose stencil hasn't been written since allocation or
+    * invalidation: passes that only use depth needn't load it into GMEM.
+    */
+   bool stencil_undefined;
 
    /* EGL_KHR_partial_update: bounding box (top-left origin, inclusive) of the
     * region the client will render this frame; tiles outside it are skipped.

@@ -514,7 +514,8 @@ gmem_key_init(struct fd_batch *batch, bool assume_zs, bool no_scis_opt)
                util_format_description(pfb->zsbuf.format);
          if (util_format_has_depth(desc) && !(zsclear & FD_BUFFER_DEPTH))
             batch->restore |= FD_BUFFER_DEPTH;
-         if (util_format_has_stencil(desc) && !(zsclear & FD_BUFFER_STENCIL))
+         if (util_format_has_stencil(desc) && !(zsclear & FD_BUFFER_STENCIL) &&
+             !fd_resource(pfb->zsbuf.texture)->stencil_undefined)
             batch->restore |= FD_BUFFER_STENCIL;
       }
    } else {
