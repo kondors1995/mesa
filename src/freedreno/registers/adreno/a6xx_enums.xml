@@ -129,6 +129,12 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 
 	<value value="0xa0" name="FMT6_Z24_UNORM_S8_UINT"/>
 
+	<!-- ATC (GL_AMD_compressed_ATC_texture), confirmed against the vendor
+	     driver's texture descriptors on A640 -->
+	<value value="0xa8" name="FMT6_ATC_RGB"/>
+	<value value="0xa9" name="FMT6_ATC_RGBA_EXPLICIT"/>
+	<value value="0xaa" name="FMT6_ATC_RGBA_INTERPOLATED"/>
+
 	<value value="0xab" name="FMT6_ETC2_RG11_UNORM"/>
 	<value value="0xac" name="FMT6_ETC2_RG11_SNORM"/>
 	<value value="0xad" name="FMT6_ETC2_R11_UNORM"/>

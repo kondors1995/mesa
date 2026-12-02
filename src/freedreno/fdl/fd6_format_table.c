@@ -294,6 +294,11 @@ static const struct fd6_format formats[PIPE_FORMAT_COUNT] = {
 
    /* compressed */
    _T_(ETC1_RGB8, ETC1,                         WZYX),
+
+   /* ATC */
+   _T_(ATC_RGB,               ATC_RGB,               WZYX),
+   _T_(ATC_RGBA_EXPLICIT,     ATC_RGBA_EXPLICIT,     WZYX),
+   _T_(ATC_RGBA_INTERPOLATED, ATC_RGBA_INTERPOLATED, WZYX),
    _T_(ETC2_RGB8, ETC2_RGB8,                    WZYX),
    _T_(ETC2_SRGB8, ETC2_RGB8,                   WZYX),
    _T_(ETC2_RGB8A1, ETC2_RGB8A1,                WZYX),
