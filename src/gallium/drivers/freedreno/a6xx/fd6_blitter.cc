@@ -1719,6 +1719,12 @@ fd6_tile_mode_for_format(const struct fd_dev_info *info, enum pipe_format pfmt)
    if (!util_is_power_of_two_nonzero(util_format_get_blocksize(pfmt)))
       return TILE6_LINEAR;
 
+   /* 3D block-compressed formats (3D ASTC): the vendor driver keeps them
+    * linear, tiled sampling is unverified.
+    */
+   if (util_format_get_blockdepth(pfmt) > 1)
+      return TILE6_LINEAR;
+
    /* basically just has to be a format we can blit, so uploads/downloads
     * via linear staging buffer works:
     */

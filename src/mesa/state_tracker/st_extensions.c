@@ -986,6 +986,28 @@ void st_init_extensions(struct pipe_screen *screen,
           PIPE_FORMAT_S8X24_UINT },
         GL_TRUE }, /* at least one format must be supported */
 
+      { { o(OES_texture_compression_astc) },
+        { PIPE_FORMAT_ASTC_3x3x3,
+          PIPE_FORMAT_ASTC_4x3x3,
+          PIPE_FORMAT_ASTC_4x4x3,
+          PIPE_FORMAT_ASTC_4x4x4,
+          PIPE_FORMAT_ASTC_5x4x4,
+          PIPE_FORMAT_ASTC_5x5x4,
+          PIPE_FORMAT_ASTC_5x5x5,
+          PIPE_FORMAT_ASTC_6x5x5,
+          PIPE_FORMAT_ASTC_6x6x5,
+          PIPE_FORMAT_ASTC_6x6x6,
+          PIPE_FORMAT_ASTC_3x3x3_SRGB,
+          PIPE_FORMAT_ASTC_4x3x3_SRGB,
+          PIPE_FORMAT_ASTC_4x4x3_SRGB,
+          PIPE_FORMAT_ASTC_4x4x4_SRGB,
+          PIPE_FORMAT_ASTC_5x4x4_SRGB,
+          PIPE_FORMAT_ASTC_5x5x4_SRGB,
+          PIPE_FORMAT_ASTC_5x5x5_SRGB,
+          PIPE_FORMAT_ASTC_6x5x5_SRGB,
+          PIPE_FORMAT_ASTC_6x6x5_SRGB,
+          PIPE_FORMAT_ASTC_6x6x6_SRGB } },
+
       { { o(AMD_compressed_ATC_texture) },
         { PIPE_FORMAT_ATC_RGB,
           PIPE_FORMAT_ATC_RGBA_EXPLICIT,
@@ -1212,6 +1234,10 @@ void st_init_extensions(struct pipe_screen *screen,
    init_format_extensions(screen, extensions, texture_mapping,
                           ARRAY_SIZE(texture_mapping), PIPE_TEXTURE_2D,
                           PIPE_BIND_SAMPLER_VIEW);
+   /* OES_texture_compression_astc is the full profile: 3D on top of LDR+HDR. */
+   if (!extensions->KHR_texture_compression_astc_hdr ||
+       !extensions->KHR_texture_compression_astc_ldr)
+      extensions->OES_texture_compression_astc = GL_FALSE;
    if (options->allow_compressed_fallback)
       init_format_extensions(screen, extensions,
                              texture_mapping_compressed_fallback,
