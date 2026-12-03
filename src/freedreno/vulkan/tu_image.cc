@@ -1289,6 +1289,20 @@ tu_CreateImage(VkDevice _device,
          assert(modifier != DRM_FORMAT_MOD_QCOM_COMPRESSED ||
                 !compression_disabled);
          plane_layouts = drm_explicit_info->pPlaneLayouts;
+
+         /* QCOM_COMPRESSED with this format is either P010 or TP10 UBWC.
+          * Gralloc imports say which through the HAL format; for a plain
+          * dma-buf the explicit pitch does: P010 needs 2 bytes per pixel,
+          * TP10 packs 3 pixels into 4 bytes (Venus 10-bit decoder output,
+          * e.g. 1280 px at pitch 1792). Where Venus pads TP10 to 2 bytes per
+          * pixel or more (widths <= 128 and 193..256) the two layouts are
+          * indistinguishable and P010 is kept; importers must not rely on
+          * this for those widths.
+          */
+         if (modifier == DRM_FORMAT_MOD_QCOM_COMPRESSED &&
+             pCreateInfo->format == VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 &&
+             plane_layouts[0].rowPitch < 2ull * pCreateInfo->extent.width)
+            image->is_tp10 = true;
       }
    } else {
       const struct wsi_image_create_info *wsi_info =
