@@ -192,6 +192,15 @@ compute_lrz_state(struct fd6_emit *emit) assert_dt
       memset(&lrz, 0, sizeof(lrz));
    }
 
+   /* A fast-cleared LRZ block only reads correctly in the direction its
+    * clear value implies.  An LRZ test the other way leaves blocks that later
+    * draws misread, so skip LRZ for such draws; a depth write still locks the
+    * direction below, which invalidates LRZ for the next reversal.
+    */
+   if (lrz.enable && rsc->lrz_fc_valid &&
+       lrz.direction != rsc->lrz_fc_direction)
+      memset(&lrz, 0, sizeof(lrz));
+
    lrz.fc = emit->ctx->screen->gen == 6 && lrz.enable && rsc->lrz_fc_valid;
 
    lrz.z_mode = compute_ztest_mode(emit, rsc->lrz_valid);

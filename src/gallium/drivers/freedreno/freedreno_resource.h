@@ -161,6 +161,8 @@ struct fd_resource {
     * may enable GRAS_LRZ_CNTL.FC_ENABLE.
     */
    bool lrz_fc_valid : 1;
+   /* A6XX: the direction the fast-clear value implies (1.0: LESS, 0.0: GREATER) */
+   enum fd_lrz_direction lrz_fc_direction : 2;
    enum fd_lrz_direction lrz_direction : 2;
    struct fd_bo *lrz;
 };

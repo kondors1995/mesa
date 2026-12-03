@@ -692,6 +692,7 @@ fd6_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
                             zsbuf->lrz_layout.lrz_fc_size &&
                             fdl6_lrz_fc_fully_covered(&zsbuf->lrz_layout) &&
                             (depth == 0.0 || depth == 1.0);
+      zsbuf->lrz_fc_direction = depth == 0.0 ? FD_LRZ_GREATER : FD_LRZ_LESS;
       subpass->clear_depth = depth;
       subpass->fast_cleared |= FD_BUFFER_LRZ;
 
