@@ -1187,11 +1187,18 @@ get_ahb_buffer_format_properties2(
 
    /* "Buffer must be a valid Android hardware buffer object with at least
     * one of the AHARDWAREBUFFER_USAGE_GPU_* usage flags."
+    *
+    * Codec2 decoders that do not implement the consumer-usage parameter
+    * (e.g. QTI c2.qti.*.decoder, "setOutputSurface -- failed to set consumer
+    * usage") allocate their output buffers without the GPU bits of the
+    * consumer, then attach them to a SurfaceTexture/TextureView. hwui then
+    * imports them through Skia Vulkan and aborts on "Invalid GrBackendFormat"
+    * when this query fails. The GL path never checked the usage, and such
+    * buffers are GPU-accessible in practice, so only warn here.
     */
    if (!gpu_usage) {
-      mesa_loge("AHB (format=%u,usage=0x%" PRIx64 ") has no GPU usage",
-                desc.format, desc.usage);
-      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+      mesa_logw("AHB (format=%u,usage=0x%" PRIx64 ") has no GPU usage, "
+                "importing anyway", desc.format, desc.usage);
    }
 
    /* No known gralloc implementations currently allocate with a
