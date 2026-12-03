@@ -377,6 +377,16 @@ scissor_bounding_box(const struct gl_context *ctx,
 
    _mesa_intersect_scissor_bounding_box(ctx, idx, bbox);
 
+   /* GL_QCOM_tiled_rendering: rendering only updates the active tile */
+   if (ctx->TiledRenderingQCOM.Active && buffer == ctx->DrawBuffer) {
+      const int x0 = ctx->TiledRenderingQCOM.X;
+      const int y0 = ctx->TiledRenderingQCOM.Y;
+      bbox[0] = MAX2(bbox[0], x0);
+      bbox[1] = MAX2(MIN2(bbox[1], x0 + ctx->TiledRenderingQCOM.Width), bbox[0]);
+      bbox[2] = MAX2(bbox[2], y0);
+      bbox[3] = MAX2(MIN2(bbox[3], y0 + ctx->TiledRenderingQCOM.Height), bbox[2]);
+   }
+
    assert(bbox[0] <= bbox[1]);
    assert(bbox[2] <= bbox[3]);
 }

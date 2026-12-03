@@ -268,7 +268,7 @@ st_update_rasterizer(struct st_context *st)
          _mesa_geometric_samples(ctx->DrawBuffer) > 1;
 
    /* _NEW_SCISSOR */
-   raster->scissor = !!ctx->Scissor.EnableFlags;
+   raster->scissor = ctx->Scissor.EnableFlags || ctx->TiledRenderingQCOM.Active;
 
    /* gl_driver_flags::NewFragClamp */
    raster->clamp_fragment_color = !st->clamp_frag_color_in_shader &&

@@ -3430,6 +3430,13 @@ struct gl_context
    struct gl_polygon_attrib	Polygon;	/**< Polygon attributes */
    GLuint PolygonStipple[32];			/**< Polygon stipple */
    struct gl_scissor_attrib	Scissor;	/**< Scissor attributes */
+
+   /** GL_QCOM_tiled_rendering: active tile, draw buffer coords (y up) */
+   struct gl_tiled_rendering_qcom {
+      bool Active;
+      GLint X, Y;
+      GLsizei Width, Height;
+   } TiledRenderingQCOM;
    struct gl_stencil_attrib	Stencil;	/**< Stencil buffer attributes */
    struct gl_texture_attrib	Texture;	/**< Texture attributes */
    struct gl_transform_attrib	Transform;	/**< Transformation attributes */
