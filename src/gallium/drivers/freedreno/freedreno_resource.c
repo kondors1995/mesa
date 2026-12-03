@@ -201,6 +201,13 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
    if (rsc->bo)
       fd_bo_del(rsc->bo);
 
+   /* Reading the last texel of a buffer through a 3-component format (a
+    * PBO upload sampling RGB16/RGB32) reads past the end of the buffer
+    * (TP/VFD page faults when the BO ends at an unmapped page); measured to
+    * stay within 64 bytes, so a cache line of slack keeps it inside the BO.
+    */
+   if (prsc->target == PIPE_BUFFER)
+      size += 64;
    struct fd_bo *bo =
       fd_bo_new(screen->dev, size, flags, "%ux%ux%u@%u:%x", prsc->width0,
                 prsc->height0, prsc->depth0, rsc->layout.cpp, prsc->bind);
