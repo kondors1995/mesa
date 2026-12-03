@@ -503,6 +503,12 @@ fd_init_screen_caps(struct fd_screen *screen)
       (is_a4xx(screen) || is_a5xx(screen) || is_a6xx(screen) ?
        A4XX_MAX_TEXEL_BUFFER_ELEMENTS_UINT : 0);
 
+   /* SSBOs use an R32_UINT buffer descriptor (fd6_ssbo_descriptor), so they
+    * can span the full texel range; the blob reports 512 MiB too.
+    */
+   if (is_a6xx(screen))
+      caps->max_shader_buffer_size = A4XX_MAX_TEXEL_BUFFER_ELEMENTS_UINT * 4u;
+
    caps->texture_border_color_quirk = PIPE_QUIRK_TEXTURE_BORDER_COLOR_SWIZZLE_FREEDRENO;
 
    caps->texture_float_linear =
