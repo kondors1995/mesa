@@ -786,6 +786,14 @@ fd_gmem_render_tiles(struct fd_batch *batch)
       trace_framebuffer_state(&batch->trace, batch->gmem, pfb);
    }
 
+   /* Protected contexts render in bypass, decided before autotune: binning
+    * (VSC streams, the CPU-read overflow flag) and autotune's ZPASS_DONE
+    * sample counts are GPU writes to non-secure memory from secure mode
+    * (RBBM TSB write error).
+    */
+   if (ctx->flags & PIPE_CONTEXT_PROTECTED)
+      sysmem = true;
+
    if (ctx->emit_sysmem_prep && !sysmem) {
       if (fd_autotune_use_bypass(&ctx->autotune, batch) && !FD_DBG(GMEM)) {
          sysmem = true;

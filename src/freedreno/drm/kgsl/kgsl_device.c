@@ -5,6 +5,7 @@ static const struct fd_device_funcs funcs = {
     .pipe_new = kgsl_pipe_new,
     .bo_from_handle = kgsl_bo_from_handle,
     .bo_from_dmabuf = kgsl_bo_from_dmabuf,
+    .bo_from_dmabuf_secure = kgsl_bo_from_dmabuf_secure,
     .bo_close_handle = kgsl_bo_close_handle,
     .destroy = kgsl_device_destroy,
 };

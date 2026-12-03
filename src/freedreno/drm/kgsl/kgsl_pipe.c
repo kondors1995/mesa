@@ -16,6 +16,42 @@ kgsl_pipe_safe_ioctl(int fd, unsigned long request, void *arg)
    return ret;
 }
 
+#define KGSL_PIPE_CTX_FLAGS \
+   (KGSL_CONTEXT_SAVE_GMEM | KGSL_CONTEXT_NO_GMEM_ALLOC | KGSL_CONTEXT_PREAMBLE)
+
+/* Protected content needs both a secure context and secure memory (6.12
+ * KGSL: CONFIG_QCOM_SECURE_BUFFER / secure context bank).  Probed once. */
+static bool
+kgsl_protected_supported(struct fd_device *dev)
+{
+   struct kgsl_device *kgsl_dev = to_kgsl_device(dev);
+
+   if (!kgsl_dev->protected_support) {
+      bool ok = false;
+      struct kgsl_drawctxt_create ctx = {
+         .flags = KGSL_PIPE_CTX_FLAGS | KGSL_CONTEXT_SECURE,
+      };
+      if (!kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_DRAWCTXT_CREATE, &ctx)) {
+         struct kgsl_drawctxt_destroy destroy = { .drawctxt_id = ctx.drawctxt_id };
+         kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &destroy);
+
+         struct kgsl_gpumem_alloc_id mem = {
+            .size = 0x1000,
+            .flags = KGSL_MEMFLAGS_SECURE,
+         };
+         if (!kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &mem)) {
+            struct kgsl_gpumem_free_id free_req = { .id = mem.id };
+            kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
+            /* some KGSL versions strip unsupported flags instead of failing */
+            ok = mem.flags & KGSL_MEMFLAGS_SECURE;
+         }
+      }
+      kgsl_dev->protected_support = ok ? 2 : 1;
+   }
+
+   return kgsl_dev->protected_support == 2;
+}
+
 /* TODO this function is borrowed from turnip, can it be shared in some way?
  * safe_ioctl is not enough as restarted waits would not adjust the timeout
  * which could lead to waiting substantially longer than requested
@@ -130,6 +166,9 @@ kgsl_pipe_get_param(struct fd_pipe *pipe, enum fd_param_id param,
    case FD_GLOBAL_FAULTS:
       *value = kgsl_pipe->global_faults;
       return 0;
+   case FD_PROTECTED:
+      *value = kgsl_protected_supported(pipe->dev);
+      return 0;
    default:
       ERROR_MSG("invalid param id: %d", param);
       return -1;
@@ -139,7 +178,28 @@ kgsl_pipe_get_param(struct fd_pipe *pipe, enum fd_param_id param,
 static int
 kgsl_pipe_set_param(struct fd_pipe *pipe, uint32_t param, uint64_t value)
 {
-    ERROR_MSG("kgsl_pipe_set_param not implemented");
+    struct kgsl_pipe *kgsl_pipe = to_kgsl_pipe(pipe);
+
+    if (param == FD_PROTECTED && value && !kgsl_pipe->secure) {
+        /* Swap the context for a secure one: only valid before any submit,
+         * KGSL switches the GPU to secure mode for its command batches. */
+        struct kgsl_drawctxt_create req = {
+            .flags = KGSL_PIPE_CTX_FLAGS | KGSL_CONTEXT_SECURE,
+        };
+        if (kgsl_pipe_safe_ioctl(pipe->dev->fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req))
+            return -1;
+
+        struct kgsl_drawctxt_destroy destroy = {
+            .drawctxt_id = kgsl_pipe->queue_id,
+        };
+        kgsl_pipe_safe_ioctl(pipe->dev->fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &destroy);
+
+        kgsl_pipe->queue_id = req.drawctxt_id;
+        kgsl_pipe->secure = true;
+        return 0;
+    }
+
+    ERROR_MSG("kgsl_pipe_set_param: unsupported param %u", param);
     return -1;
 }
 
@@ -237,9 +297,7 @@ struct fd_pipe *kgsl_pipe_new(struct fd_device *dev, enum fd_pipe_id id,
     kgsl_pipe->gmem_base = gmem_iova;
 
     struct kgsl_drawctxt_create req = {
-        .flags = KGSL_CONTEXT_SAVE_GMEM |
-                 KGSL_CONTEXT_NO_GMEM_ALLOC |
-                 KGSL_CONTEXT_PREAMBLE,
+        .flags = KGSL_PIPE_CTX_FLAGS,
     };
 
     int ret = kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);

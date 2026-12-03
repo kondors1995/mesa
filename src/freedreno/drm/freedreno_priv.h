@@ -94,6 +94,8 @@ struct fd_device_funcs {
                                    uint32_t handle);
    uint32_t (*handle_from_dmabuf)(struct fd_device *dev, int fd);
    struct fd_bo *(*bo_from_dmabuf)(struct fd_device *dev, int fd);
+   /* optional: import as protected (secure) memory */
+   struct fd_bo *(*bo_from_dmabuf_secure)(struct fd_device *dev, int fd);
    void (*bo_close_handle)(struct fd_bo *bo);
 
    struct fd_pipe *(*pipe_new)(struct fd_device *dev, enum fd_pipe_id id,

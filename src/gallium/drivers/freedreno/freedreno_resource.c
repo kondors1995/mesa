@@ -195,7 +195,8 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
            (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT),
            FD_BO_CACHED_COHERENT) |
       COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
-      COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
+      COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT) |
+      COND(prsc->bind & PIPE_BIND_PROTECTED, FD_BO_SECURE | FD_BO_NOMAP);
 
    if (rsc->bo)
       fd_bo_del(rsc->bo);
@@ -1585,7 +1586,9 @@ fd_resource_from_handle(struct pipe_screen *pscreen,
 
    rsc->b.is_shared = true;
 
-   struct fd_bo *bo = fd_screen_bo_from_handle(pscreen, handle);
+   /* protected images (EGL_PROTECTED_CONTENT_EXT) are imported as secure */
+   struct fd_bo *bo = fd_screen_bo_from_handle(
+      pscreen, handle, tmpl->bind & PIPE_BIND_PROTECTED);
    if (!bo) {
       if (FD_DBG(LAYOUT))
          mesa_loge("handle import failed for: %" PRSC_FMT, PRSC_ARGS(tmpl));
@@ -1828,7 +1831,7 @@ fd_memobj_create_from_handle(struct pipe_screen *pscreen,
    if (!memobj)
       return NULL;
 
-   struct fd_bo *bo = fd_screen_bo_from_handle(pscreen, whandle);
+   struct fd_bo *bo = fd_screen_bo_from_handle(pscreen, whandle, false);
    if (!bo) {
       free(memobj);
       return NULL;

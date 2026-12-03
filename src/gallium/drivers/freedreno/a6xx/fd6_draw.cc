@@ -662,7 +662,9 @@ fd6_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
 
          fd_bo_del(subpass->lrz);
          subpass->lrz = fd_bo_new(ctx->screen->dev, fd_bo_size(zsbuf->lrz),
-                                  FD_BO_NOMAP, "lrz");
+                                  FD_BO_NOMAP |
+                                  COND(zsbuf->b.b.bind & PIPE_BIND_PROTECTED,
+                                       FD_BO_SECURE), "lrz");
          fd_bo_del(zsbuf->lrz);
          zsbuf->lrz = fd_bo_ref(subpass->lrz);
       }

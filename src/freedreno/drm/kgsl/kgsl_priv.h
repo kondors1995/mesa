@@ -15,6 +15,7 @@ int kgsl_get_prop(int fd, unsigned int type, void *value, size_t size);
 
 struct kgsl_device {
     struct fd_device base;
+    int protected_support; /* 0 = not probed, 1 = no, 2 = yes */
 };
 FD_DEFINE_CAST(fd_device, kgsl_device);
 
@@ -29,6 +30,7 @@ struct kgsl_pipe {
     uint32_t gmem_size;
     uint64_t gmem_base;
     uint32_t queue_id;
+    bool secure; /* queue_id is a KGSL_CONTEXT_SECURE context */
     /* KGSL only reports the worst reset since the last query; keep counts for
      * FD_CTX_FAULTS / FD_GLOBAL_FAULTS. */
     uint64_t ctx_faults, global_faults;
@@ -46,6 +48,7 @@ struct kgsl_bo {
     uint64_t iova;
     uint32_t queue_id;
     int import_fd; // fd for imported buffers
+    bool secure; // KGSL_MEMFLAGS_SECURE: never CPU mapped
 
     enum {
         KGSL_BO_NATIVE,
@@ -56,6 +59,7 @@ FD_DEFINE_CAST(fd_bo, kgsl_bo);
 
 struct fd_bo *kgsl_bo_new(struct fd_device *dev, uint32_t size, uint32_t flags);
 struct fd_bo *kgsl_bo_from_dmabuf(struct fd_device *dev, int fd);
+struct fd_bo *kgsl_bo_from_dmabuf_secure(struct fd_device *dev, int fd);
 struct fd_bo *kgsl_bo_from_handle(struct fd_device *dev, uint32_t size, uint32_t handle);
 void kgsl_bo_close_handle(struct fd_bo *bo);
 

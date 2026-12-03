@@ -75,6 +75,7 @@ struct fd_screen {
    bool has_timestamp;
    bool has_robustness;
    bool has_syncobj;
+   bool has_protected;
 
    struct {
       /* Conservative LRZ (default true) invalidates LRZ on draws with
@@ -233,7 +234,8 @@ bool fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
                              struct renderonly_scanout *scanout,
                              unsigned stride, struct winsys_handle *whandle);
 struct fd_bo *fd_screen_bo_from_handle(struct pipe_screen *pscreen,
-                                       struct winsys_handle *whandle);
+                                       struct winsys_handle *whandle,
+                                       bool secure);
 
 struct pipe_screen *fd_screen_create(int fd,
                                      const struct pipe_screen_config *config,

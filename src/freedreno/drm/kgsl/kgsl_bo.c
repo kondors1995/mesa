@@ -75,6 +75,11 @@ static void *
 kgsl_bo_map(struct fd_bo *bo)
 {
     struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
+
+    /* CPU access to protected memory is a security violation (SoC reset) */
+    if (kgsl_bo->secure)
+        return NULL;
+
     if (!bo->map) {
         if (kgsl_bo->bo_type == KGSL_BO_IMPORT) {
             /* in `fd_bo_map` if it tries to mmap this BO. mmap logic is copied from
@@ -153,14 +158,15 @@ kgsl_bo_from_handle(struct fd_device *dev, uint32_t size, uint32_t handle)
     bo->funcs = &bo_funcs;
 
     kgsl_bo->iova = req.gpuaddr;
+    kgsl_bo->secure = !!(req.flags & KGSL_MEMFLAGS_SECURE);
 
     fd_bo_init_common(bo, dev);
 
     return bo;
 }
 
-struct fd_bo *
-kgsl_bo_from_dmabuf(struct fd_device *dev, int fd)
+static struct fd_bo *
+kgsl_bo_import_dmabuf(struct fd_device *dev, int fd, bool secure)
 {
     struct fd_bo *bo;
     struct kgsl_gpuobj_import_dma_buf import_dmabuf = {
@@ -169,13 +175,22 @@ kgsl_bo_from_dmabuf(struct fd_device *dev, int fd)
     struct kgsl_gpuobj_import req = {
         .priv = (uintptr_t)&import_dmabuf,
         .priv_len = sizeof(import_dmabuf),
-        .flags = 0,
+        .flags = secure ? KGSL_MEMFLAGS_SECURE : 0,
         .type = KGSL_USER_MEM_TYPE_DMABUF,
     };
     int ret;
 
     ret = kgsl_pipe_safe_ioctl(dev->fd,
             IOCTL_KGSL_GPUOBJ_IMPORT, &req);
+
+    /* KGSL refuses (EPERM) to import a protected (CP_PIXEL) buffer as
+     * non-secure when it can check the buffer's VM permissions, so retry
+     * as secure.
+     */
+    if (ret && errno == EPERM && !secure) {
+        req.flags |= KGSL_MEMFLAGS_SECURE;
+        ret = kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUOBJ_IMPORT, &req);
+    }
 
     if (ret) {
         ERROR_MSG("Failed to import dma-buf (%s)", strerror(errno));
@@ -191,6 +206,22 @@ kgsl_bo_from_dmabuf(struct fd_device *dev, int fd)
     kgsl_bo->import_fd = os_dupfd_cloexec(fd);
 
     return bo;
+}
+
+struct fd_bo *
+kgsl_bo_from_dmabuf(struct fd_device *dev, int fd)
+{
+    return kgsl_bo_import_dmabuf(dev, fd, false);
+}
+
+/* Protected buffers must be mapped through the secure pagetable: GPU writes
+ * from secure mode to a non-secure mapping are blocked (TSB write error).
+ * KGSL can't always tell (no VM permission info), so the caller says so.
+ */
+struct fd_bo *
+kgsl_bo_from_dmabuf_secure(struct fd_device *dev, int fd)
+{
+    return kgsl_bo_import_dmabuf(dev, fd, true);
 }
 
 static int
@@ -265,6 +296,10 @@ kgsl_bo_new_dmabuf(struct fd_device *dev, uint32_t size)
 struct fd_bo *
 kgsl_bo_new(struct fd_device *dev, uint32_t size, uint32_t flags)
 {
+    /* shared protected buffers come from gralloc, not from us */
+    if ((flags & FD_BO_SECURE) && (flags & (FD_BO_SHARED | FD_BO_SCANOUT)))
+        return NULL;
+
     if (flags & (FD_BO_SHARED | FD_BO_SCANOUT)) {
        return kgsl_bo_new_dmabuf(dev, size);
     }
@@ -277,6 +312,8 @@ kgsl_bo_new(struct fd_device *dev, uint32_t size, uint32_t flags)
 
     if (flags & FD_BO_GPUREADONLY)
         req.flags |= KGSL_MEMFLAGS_GPUREADONLY;
+    if (flags & FD_BO_SECURE)
+        req.flags |= KGSL_MEMFLAGS_SECURE;
 
     ret = kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &req);
 

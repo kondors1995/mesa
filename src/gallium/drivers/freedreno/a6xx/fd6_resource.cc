@@ -249,7 +249,8 @@ setup_lrz(struct fd_resource *rsc)
       return;
 
    rsc->lrz = fd_bo_new(screen->dev, rsc->lrz_layout.lrz_total_size,
-                        FD_BO_NOMAP, "lrz");
+                        FD_BO_NOMAP | COND(rsc->b.b.bind & PIPE_BIND_PROTECTED,
+                                           FD_BO_SECURE), "lrz");
 }
 
 static uint32_t

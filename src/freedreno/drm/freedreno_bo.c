@@ -269,6 +269,14 @@ fd_bo_from_dmabuf(struct fd_device *dev, int fd)
 }
 
 struct fd_bo *
+fd_bo_from_dmabuf_secure(struct fd_device *dev, int fd)
+{
+   if (!dev->funcs->bo_from_dmabuf_secure)
+      return NULL;
+   return dev->funcs->bo_from_dmabuf_secure(dev, fd);
+}
+
+struct fd_bo *
 fd_bo_from_name(struct fd_device *dev, uint32_t name)
 {
    struct drm_gem_open req = {

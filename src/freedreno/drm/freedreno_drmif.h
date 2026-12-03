@@ -48,6 +48,7 @@ enum fd_param_id {
    FD_SYSPROF,       /* Settable (for CAP_SYS_ADMIN) param for system profiling */
    FD_VA_SIZE,       /* GPU virtual address size */
    FD_UCHE_TRAP_BASE,
+   FD_PROTECTED,     /* get: protected contexts + memory supported, set: make the pipe's context protected (before any submit) */
 };
 
 enum fd_reset_status {
@@ -133,6 +134,7 @@ int fd_fence_wait(struct fd_fence *f);
 /* Hint that the bo will be exported/shared: */
 #define FD_BO_SHARED              BITSET_BIT(4)
 #define FD_BO_SCANOUT             BITSET_BIT(5)
+#define FD_BO_SECURE              BITSET_BIT(6) /* protected memory, no CPU access */
 
 /* internal bo flags: */
 #define _FD_BO_NOSYNC             BITSET_BIT(7) /* Avoid userspace fencing on control buffers */
@@ -297,6 +299,7 @@ struct fd_bo *fd_bo_from_handle(struct fd_device *dev, uint32_t handle,
                                 uint32_t size);
 struct fd_bo *fd_bo_from_name(struct fd_device *dev, uint32_t name);
 struct fd_bo *fd_bo_from_dmabuf(struct fd_device *dev, int fd);
+struct fd_bo *fd_bo_from_dmabuf_secure(struct fd_device *dev, int fd);
 void fd_bo_mark_for_dump(struct fd_bo *bo);
 
 static inline uint64_t
