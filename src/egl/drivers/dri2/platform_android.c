@@ -59,7 +59,8 @@ static struct dri_image *
 droid_create_image_from_buffer_info(
    struct dri2_egl_display *dri2_dpy, int width, int height,
    struct u_gralloc_buffer_basic_info *buf_info,
-   struct u_gralloc_buffer_color_info *color_info, void *priv)
+   struct u_gralloc_buffer_color_info *color_info, unsigned dri_flags,
+   void *priv)
 {
    unsigned error;
 
@@ -68,7 +69,7 @@ droid_create_image_from_buffer_info(
       buf_info->modifier, buf_info->fds, buf_info->num_planes,
       buf_info->strides, buf_info->offsets, color_info->yuv_color_space,
       color_info->sample_range, color_info->horizontal_siting,
-      color_info->vertical_siting, 0, &error, priv);
+      color_info->vertical_siting, dri_flags, &error, priv);
 }
 
 static struct dri_image *
@@ -85,6 +86,13 @@ droid_create_image_from_native_buffer(_EGLDisplay *disp,
       .pixel_stride = buf->stride,
    };
    struct dri_image *img = NULL;
+   /* Protected gralloc buffers (GRALLOC_USAGE_PROTECTED) have to be imported
+    * as protected memory when the driver supports protected content.
+    */
+   const unsigned dri_flags =
+      disp->Extensions.EXT_protected_content &&
+      (buf->usage & GRALLOC_USAGE_PROTECTED) ?
+         __DRI_IMAGE_PROTECTED_CONTENT_FLAG : 0;
 
    if (u_gralloc_get_buffer_basic_info(dri2_dpy->gralloc, &gr_handle,
                                        &buf_info))
@@ -94,7 +102,8 @@ droid_create_image_from_native_buffer(_EGLDisplay *disp,
       return NULL;
 
    img = droid_create_image_from_buffer_info(dri2_dpy, buf->width, buf->height,
-                                             &buf_info, &color_info, priv);
+                                             &buf_info, &color_info, dri_flags,
+                                             priv);
 
    if (!img) {
       /* If dri driver is gallium virgl, real modifier info queried back from
@@ -105,7 +114,8 @@ droid_create_image_from_native_buffer(_EGLDisplay *disp,
        */
       buf_info.modifier = DRM_FORMAT_MOD_INVALID;
       img = droid_create_image_from_buffer_info(
-         dri2_dpy, buf->width, buf->height, &buf_info, &color_info, priv);
+         dri2_dpy, buf->width, buf->height, &buf_info, &color_info, dri_flags,
+         priv);
    }
 
    return img;
