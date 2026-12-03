@@ -183,15 +183,6 @@ kgsl_bo_import_dmabuf(struct fd_device *dev, int fd, bool secure)
     ret = kgsl_pipe_safe_ioctl(dev->fd,
             IOCTL_KGSL_GPUOBJ_IMPORT, &req);
 
-    /* KGSL refuses (EPERM) to import a protected (CP_PIXEL) buffer as
-     * non-secure when it can check the buffer's VM permissions, so retry
-     * as secure.
-     */
-    if (ret && errno == EPERM && !secure) {
-        req.flags |= KGSL_MEMFLAGS_SECURE;
-        ret = kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUOBJ_IMPORT, &req);
-    }
-
     if (ret) {
         ERROR_MSG("Failed to import dma-buf (%s)", strerror(errno));
         return NULL;

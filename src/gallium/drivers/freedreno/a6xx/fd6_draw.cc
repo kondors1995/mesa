@@ -569,6 +569,16 @@ fd6_draw_vbos(struct fd_context *ctx, const struct pipe_draw_info *info,
               unsigned index_offset)
    assert_dt
 {
+   /* The tessellation factor/param BO is shared, non-secure and written by
+    * the HS, which secure mode blocks: drop patch draws in protected contexts.
+    */
+   if (unlikely((PIPELINE == HAS_TESS_GS) &&
+                (ctx->flags & PIPE_CONTEXT_PROTECTED) &&
+                info->mode == MESA_PRIM_PATCHES)) {
+      mesa_logw_once("freedreno: tessellation is not supported in protected contexts");
+      return;
+   }
+
    /* Non-indirect case is where we are more likely to see a high draw rate: */
    if (likely(!indirect)) {
       if (info->index_size) {

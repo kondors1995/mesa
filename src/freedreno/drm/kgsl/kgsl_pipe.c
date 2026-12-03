@@ -19,34 +19,21 @@ kgsl_pipe_safe_ioctl(int fd, unsigned long request, void *arg)
 #define KGSL_PIPE_CTX_FLAGS \
    (KGSL_CONTEXT_SAVE_GMEM | KGSL_CONTEXT_NO_GMEM_ALLOC | KGSL_CONTEXT_PREAMBLE)
 
-/* Protected content needs both a secure context and secure memory (6.12
- * KGSL: CONFIG_QCOM_SECURE_BUFFER / secure context bank).  Probed once. */
+/* Protected content needs secure contexts and secure memory, both of which
+ * KGSL provides exactly when its MMU has a secure context bank, which is
+ * what KGSL_PROP_SECURE_CTXT_SUPPORT reports.  Read once per device.
+ */
 static bool
 kgsl_protected_supported(struct fd_device *dev)
 {
    struct kgsl_device *kgsl_dev = to_kgsl_device(dev);
 
    if (!kgsl_dev->protected_support) {
-      bool ok = false;
-      struct kgsl_drawctxt_create ctx = {
-         .flags = KGSL_PIPE_CTX_FLAGS | KGSL_CONTEXT_SECURE,
-      };
-      if (!kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_DRAWCTXT_CREATE, &ctx)) {
-         struct kgsl_drawctxt_destroy destroy = { .drawctxt_id = ctx.drawctxt_id };
-         kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &destroy);
-
-         struct kgsl_gpumem_alloc_id mem = {
-            .size = 0x1000,
-            .flags = KGSL_MEMFLAGS_SECURE,
-         };
-         if (!kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &mem)) {
-            struct kgsl_gpumem_free_id free_req = { .id = mem.id };
-            kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
-            /* some KGSL versions strip unsupported flags instead of failing */
-            ok = mem.flags & KGSL_MEMFLAGS_SECURE;
-         }
-      }
-      kgsl_dev->protected_support = ok ? 2 : 1;
+      uint32_t secure = 0;
+      if (kgsl_get_prop(dev->fd, KGSL_PROP_SECURE_CTXT_SUPPORT, &secure,
+                        sizeof(secure)))
+         secure = 0;
+      kgsl_dev->protected_support = secure ? 2 : 1;
    }
 
    return kgsl_dev->protected_support == 2;

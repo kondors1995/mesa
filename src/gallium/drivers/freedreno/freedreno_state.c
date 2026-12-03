@@ -661,6 +661,12 @@ fd_set_stream_output_targets(struct pipe_context *pctx, unsigned num_targets,
 
    assert(num_targets <= ARRAY_SIZE(so->targets));
 
+   /* Streamout writes (VPC flush base in the non-secure control buffer) are
+    * blocked in secure mode: no transform feedback in protected contexts.
+    */
+   if (ctx->flags & PIPE_CONTEXT_PROTECTED)
+      num_targets = 0;
+
    /* Older targets need sw stats enabled for streamout emulation in VS: */
    if (ctx->screen->gen < 5) {
       if (num_targets && !so->num_targets) {
