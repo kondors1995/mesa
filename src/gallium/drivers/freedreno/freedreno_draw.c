@@ -62,15 +62,19 @@ batch_draw_tracking_for_dirty_bits(struct fd_batch *batch) assert_dt
             /* storing packed d/s depth also stores stencil, so we need
              * the stencil restored too to avoid invalidating it.
              */
-            if (pfb->zsbuf.texture->format == PIPE_FORMAT_Z24_UNORM_S8_UINT)
+            if (pfb->zsbuf.texture->format == PIPE_FORMAT_Z24_UNORM_S8_UINT &&
+                !fd_resource(pfb->zsbuf.texture)->stencil_undefined)
                restore_buffers |= FD_BUFFER_STENCIL;
          } else {
             batch->invalidated |= FD_BUFFER_DEPTH;
          }
          batch->gmem_reason |= FD_GMEM_DEPTH_ENABLED;
          if (fd_depth_write_enabled(ctx)) {
+            struct fd_resource *zrsc = fd_resource(pfb->zsbuf.texture);
+            bool stencil_undefined = zrsc->stencil_undefined;
             buffers |= FD_BUFFER_DEPTH;
             resource_written(batch, pfb->zsbuf.texture);
+            zrsc->stencil_undefined = stencil_undefined; /* depth-only write */
          } else {
             resource_read(batch, pfb->zsbuf.texture);
          }
@@ -488,7 +492,11 @@ batch_clear_tracking(struct fd_batch *batch, unsigned buffers) assert_dt
             resource_written(batch, pfb->cbufs[i].texture);
 
    if (buffers & (PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL)) {
+      struct fd_resource *zrsc = fd_resource(pfb->zsbuf.texture);
+      bool stencil_undefined = zrsc->stencil_undefined;
       resource_written(batch, pfb->zsbuf.texture);
+      if (!(buffers & PIPE_CLEAR_STENCIL))
+         zrsc->stencil_undefined = stencil_undefined; /* depth-only clear */
       batch->gmem_reason |= FD_GMEM_CLEARS_DEPTH_STENCIL;
    }
 

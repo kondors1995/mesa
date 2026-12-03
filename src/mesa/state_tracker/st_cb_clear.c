@@ -347,11 +347,17 @@ is_scissor_enabled(struct gl_context *ctx, struct gl_renderbuffer *rb)
 {
    const struct gl_scissor_rect *scissor = &ctx->Scissor.ScissorArray[0];
 
-   return (ctx->Scissor.EnableFlags & 1) &&
-          (scissor->X > 0 ||
-           scissor->Y > 0 ||
-           scissor->X + scissor->Width < (int)rb->Width ||
-           scissor->Y + scissor->Height < (int)rb->Height);
+   const struct gl_tiled_rendering_qcom *tile = &ctx->TiledRenderingQCOM;
+
+   return ((ctx->Scissor.EnableFlags & 1) &&
+           (scissor->X > 0 ||
+            scissor->Y > 0 ||
+            scissor->X + scissor->Width < (int)rb->Width ||
+            scissor->Y + scissor->Height < (int)rb->Height)) ||
+          (tile->Active &&
+           (tile->X > 0 || tile->Y > 0 ||
+            tile->X + tile->Width < (int)rb->Width ||
+            tile->Y + tile->Height < (int)rb->Height));
 }
 
 /**
@@ -494,6 +500,19 @@ st_Clear(struct gl_context *ctx, GLbitfield mask)
          .maxy = MAX2(scissor->Y + scissor->Height, 0),
 
       };
+
+      /* GL_QCOM_tiled_rendering: clears only update the active tile */
+      if (ctx->TiledRenderingQCOM.Active) {
+         const GLint tx = ctx->TiledRenderingQCOM.X, ty = ctx->TiledRenderingQCOM.Y;
+         if (!(ctx->Scissor.EnableFlags & 1))
+            scissor_state = (struct pipe_scissor_state){0, 0, ~0u, ~0u};
+         scissor_state.minx = MAX2(scissor_state.minx, (unsigned)tx);
+         scissor_state.miny = MAX2(scissor_state.miny, (unsigned)ty);
+         scissor_state.maxx = MIN2(scissor_state.maxx,
+                                   (unsigned)(tx + ctx->TiledRenderingQCOM.Width));
+         scissor_state.maxy = MIN2(scissor_state.maxy,
+                                   (unsigned)(ty + ctx->TiledRenderingQCOM.Height));
+      }
 
       /* Now invert Y if needed.
        * Gallium drivers use the convention Y=0=top for surfaces.

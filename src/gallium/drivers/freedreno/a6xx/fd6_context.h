@@ -32,8 +32,11 @@ struct fd6_lrz_state {
 
          /* this comes from the fs program state, rather than zsa: */
          enum a6xx_ztest_mode z_mode : 2;
+
+         /* A6XX: LRZ fast-clear buffer is valid (GRAS_LRZ_CNTL.FC_ENABLE) */
+         bool fc : 1;
       };
-      uint32_t val : 8;
+      uint32_t val : 9;
    };
 };
 

@@ -26,7 +26,10 @@ fd_create_query(struct pipe_context *pctx, unsigned query_type, unsigned index)
    struct fd_context *ctx = fd_context(pctx);
    struct fd_query *q = NULL;
 
-   if (ctx->create_query)
+   /* HW query results are GPU writes to CPU-read (non-secure) memory, which
+    * secure mode blocks: protected contexts only get the CPU-side queries.
+    */
+   if (ctx->create_query && !(ctx->flags & PIPE_CONTEXT_PROTECTED))
       q = ctx->create_query(ctx, query_type, index);
    if (!q)
       q = fd_sw_create_query(ctx, query_type, index);

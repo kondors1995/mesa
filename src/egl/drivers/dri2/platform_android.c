@@ -30,6 +30,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -38,6 +39,8 @@
 #include <drm-uapi/drm_fourcc.h>
 #include <sync/sync.h>
 #include <sys/types.h>
+#include <vulkan/vulkan_core.h>
+#include <vulkan/vulkan_android.h>
 
 #include "util/compiler.h"
 #include "util/libsync.h"
@@ -49,13 +52,15 @@
 #include "loader.h"
 #include "loader_dri_helper.h"
 #include "platform_android.h"
+#include "platform_android_airgap.h"
 #include "dri_util.h"
 
 static struct dri_image *
 droid_create_image_from_buffer_info(
    struct dri2_egl_display *dri2_dpy, int width, int height,
    struct u_gralloc_buffer_basic_info *buf_info,
-   struct u_gralloc_buffer_color_info *color_info, void *priv)
+   struct u_gralloc_buffer_color_info *color_info, unsigned dri_flags,
+   void *priv)
 {
    unsigned error;
 
@@ -64,7 +69,7 @@ droid_create_image_from_buffer_info(
       buf_info->modifier, buf_info->fds, buf_info->num_planes,
       buf_info->strides, buf_info->offsets, color_info->yuv_color_space,
       color_info->sample_range, color_info->horizontal_siting,
-      color_info->vertical_siting, 0, &error, priv);
+      color_info->vertical_siting, dri_flags, &error, priv);
 }
 
 static struct dri_image *
@@ -81,17 +86,24 @@ droid_create_image_from_native_buffer(_EGLDisplay *disp,
       .pixel_stride = buf->stride,
    };
    struct dri_image *img = NULL;
+   /* Protected gralloc buffers (GRALLOC_USAGE_PROTECTED) have to be imported
+    * as protected memory when the driver supports protected content.
+    */
+   const unsigned dri_flags =
+      disp->Extensions.EXT_protected_content &&
+      (buf->usage & GRALLOC_USAGE_PROTECTED) ?
+         __DRI_IMAGE_PROTECTED_CONTENT_FLAG : 0;
 
    if (u_gralloc_get_buffer_basic_info(dri2_dpy->gralloc, &gr_handle,
                                        &buf_info))
       return NULL;
-
    if (u_gralloc_get_buffer_color_info(dri2_dpy->gralloc, &gr_handle,
                                        &color_info))
       return NULL;
 
    img = droid_create_image_from_buffer_info(dri2_dpy, buf->width, buf->height,
-                                             &buf_info, &color_info, priv);
+                                             &buf_info, &color_info, dri_flags,
+                                             priv);
 
    if (!img) {
       /* If dri driver is gallium virgl, real modifier info queried back from
@@ -102,7 +114,8 @@ droid_create_image_from_native_buffer(_EGLDisplay *disp,
        */
       buf_info.modifier = DRM_FORMAT_MOD_INVALID;
       img = droid_create_image_from_buffer_info(
-         dri2_dpy, buf->width, buf->height, &buf_info, &color_info, priv);
+         dri2_dpy, buf->width, buf->height, &buf_info, &color_info, dri_flags,
+         priv);
    }
 
    return img;
@@ -135,6 +148,42 @@ close_in_fence_fd(struct dri2_egl_surface *dri2_surf)
    dri2_surf->in_fence_fd = -1;
 }
 
+
+/* AHardwareBuffer_getId is API 31; weak so the driver still loads without it. */
+extern int AHardwareBuffer_getId(const AHardwareBuffer *buffer, uint64_t *outId)
+   __attribute__((weak));
+
+static uint64_t
+droid_buffer_id(struct ANativeWindowBuffer *buf)
+{
+   uint64_t id = 0;
+   if (AHardwareBuffer_getId && buf)
+      AHardwareBuffer_getId(ANativeWindowBuffer_getHardwareBuffer(buf), &id);
+   return id;
+}
+
+static void
+droid_release_back_image(struct dri2_egl_surface *dri2_surf)
+{
+   if (dri2_surf->dri_image_back && !dri2_surf->dri_image_back_cached)
+      dri2_destroy_image(dri2_surf->dri_image_back);
+   dri2_surf->dri_image_back = NULL;
+   dri2_surf->dri_image_back_cached = false;
+}
+
+static void
+droid_drop_cached_image(struct dri2_egl_surface *dri2_surf, int i)
+{
+   if (dri2_surf->color_buffers[i].dri_image) {
+      if (dri2_surf->dri_image_back == dri2_surf->color_buffers[i].dri_image) {
+         dri2_surf->dri_image_back = NULL;
+         dri2_surf->dri_image_back_cached = false;
+      }
+      dri2_destroy_image(dri2_surf->color_buffers[i].dri_image);
+      dri2_surf->color_buffers[i].dri_image = NULL;
+   }
+}
+
 static EGLBoolean
 droid_window_dequeue_buffer(struct dri2_egl_surface *dri2_surf)
 {
@@ -150,15 +199,39 @@ droid_window_dequeue_buffer(struct dri2_egl_surface *dri2_surf)
 
    dri2_surf->in_fence_fd = fence_fd;
 
+   /* Tell the QTI composer about the shared buffer, as the blob does, so it
+    * can let a command-mode panel auto-refresh from it. */
+   struct dri2_egl_display *dri2_dpy = dri2_egl_display(dri2_surf->base.Resource.Display);
+   bool shared = dri2_surf->base.ActiveRenderBuffer == EGL_SINGLE_BUFFER;
+   struct u_gralloc_buffer_handle hnd = {.handle = dri2_surf->buffer->handle};
+   if (shared && dri2_surf->single_buffer != dri2_surf->buffer) {
+      int ret = u_gralloc_set_front_rendering(dri2_dpy->gralloc, &hnd, true);
+      _eglLog(_EGL_DEBUG, "%s: single buffer mode on %p: %d", __func__,
+              dri2_surf->buffer, ret);
+      if (!ret)
+         dri2_surf->single_buffer = dri2_surf->buffer;
+   } else if (!shared && dri2_surf->single_buffer == dri2_surf->buffer) {
+      u_gralloc_set_front_rendering(dri2_dpy->gralloc, &hnd, false);
+      dri2_surf->single_buffer = NULL;
+   }
+
    /* Record all the buffers created by ANativeWindow and update back buffer
     * for updating buffer's age in swap_buffers.
     */
    EGLBoolean updated = EGL_FALSE;
+   uint64_t id = droid_buffer_id(dri2_surf->buffer);
    for (int i = 0; i < dri2_surf->color_buffers_count; i++) {
       if (!dri2_surf->color_buffers[i].buffer) {
          dri2_surf->color_buffers[i].buffer = dri2_surf->buffer;
+         dri2_surf->color_buffers[i].id = id;
       }
       if (dri2_surf->color_buffers[i].buffer == dri2_surf->buffer) {
+         /* Same pointer but a different gralloc buffer: drop the old import. */
+         if (dri2_surf->color_buffers[i].id != id) {
+            droid_drop_cached_image(dri2_surf, i);
+            dri2_surf->color_buffers[i].id = id;
+            dri2_surf->color_buffers[i].age = 0;
+         }
          dri2_surf->back = &dri2_surf->color_buffers[i];
          updated = EGL_TRUE;
          break;
@@ -170,10 +243,12 @@ droid_window_dequeue_buffer(struct dri2_egl_surface *dri2_surf)
        * the color_buffers
        */
       for (int i = 0; i < dri2_surf->color_buffers_count; i++) {
+         droid_drop_cached_image(dri2_surf, i);
          dri2_surf->color_buffers[i].buffer = NULL;
          dri2_surf->color_buffers[i].age = 0;
       }
       dri2_surf->color_buffers[0].buffer = dri2_surf->buffer;
+      dri2_surf->color_buffers[0].id = id;
       dri2_surf->back = &dri2_surf->color_buffers[0];
    }
 
@@ -201,10 +276,7 @@ droid_window_enqueue_buffer(_EGLDisplay *disp,
    dri2_surf->buffer = NULL;
    dri2_surf->back = NULL;
 
-   if (dri2_surf->dri_image_back) {
-      dri2_destroy_image(dri2_surf->dri_image_back);
-      dri2_surf->dri_image_back = NULL;
-   }
+   droid_release_back_image(dri2_surf);
 
    return EGL_TRUE;
 }
@@ -255,8 +327,8 @@ droid_set_shared_buffer_mode(_EGLDisplay *disp, _EGLSurface *surf, bool mode)
 
    if (ANativeWindow_setUsage(window, dri2_surf->gralloc_usage)) {
       _eglLog(_EGL_WARNING,
-              "failed ANativeWindow_setUsage(window=%p, usage=%u)", window,
-              dri2_surf->gralloc_usage);
+              "failed ANativeWindow_setUsage(window=%p, usage=0x%" PRIx64 ")",
+              window, dri2_surf->gralloc_usage);
       return false;
    }
 
@@ -345,6 +417,9 @@ droid_create_surface(_EGLDisplay *disp, EGLint type, _EGLConfig *conf,
          _eglError(EGL_BAD_NATIVE_WINDOW, "droid_create_surface");
          goto cleanup_surface;
       }
+
+      /* No native_window_api_connect here: as a system driver we are loaded by
+       * Android's libEGL, which has already connected the window. */
    }
 
    config = dri2_get_dri_config(dri2_conf, type, dri2_surf->base.GLColorspace);
@@ -390,6 +465,7 @@ droid_create_pbuffer_surface(_EGLDisplay *disp, _EGLConfig *conf,
 static EGLBoolean
 droid_destroy_surface(_EGLDisplay *disp, _EGLSurface *surf)
 {
+   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
    struct dri2_egl_surface *dri2_surf = dri2_egl_surface(surf);
 
    if (dri2_surf->base.Type == EGL_WINDOW_BIT) {
@@ -399,11 +475,10 @@ droid_destroy_surface(_EGLDisplay *disp, _EGLSurface *surf)
       ANativeWindow_release(dri2_surf->window);
    }
 
-   if (dri2_surf->dri_image_back) {
-      _eglLog(_EGL_DEBUG, "%s : %d : destroy dri_image_back", __func__,
-              __LINE__);
-      dri2_destroy_image(dri2_surf->dri_image_back);
-      dri2_surf->dri_image_back = NULL;
+   droid_release_back_image(dri2_surf);
+   if (dri2_surf->base.Type == EGL_WINDOW_BIT) {
+      for (int i = 0; i < dri2_surf->color_buffers_count; i++)
+         droid_drop_cached_image(dri2_surf, i);
    }
 
    if (dri2_surf->dri_image_front) {
@@ -507,11 +582,20 @@ get_back_bo(struct dri2_egl_surface *dri2_surf)
          return -1;
       }
 
-      dri2_surf->dri_image_back =
-         droid_create_image_from_native_buffer(disp, dri2_surf->buffer, NULL);
-      if (!dri2_surf->dri_image_back) {
-         _eglLog(_EGL_WARNING, "failed to create DRI image from FD");
-         return -1;
+      if (dri2_surf->back && dri2_surf->back->dri_image) {
+         dri2_surf->dri_image_back = dri2_surf->back->dri_image;
+         dri2_surf->dri_image_back_cached = true;
+      } else {
+         dri2_surf->dri_image_back =
+            droid_create_image_from_native_buffer(disp, dri2_surf->buffer, NULL);
+         if (!dri2_surf->dri_image_back) {
+            _eglLog(_EGL_WARNING, "failed to create DRI image from FD");
+            return -1;
+         }
+         if (dri2_surf->back) {
+            dri2_surf->back->dri_image = dri2_surf->dri_image_back;
+            dri2_surf->dri_image_back_cached = true;
+         }
       }
 
       handle_in_fence_fd(dri2_surf, dri2_surf->dri_image_back);
@@ -765,6 +849,9 @@ droid_get_capability(void *loaderPrivate, enum dri_loader_cap cap)
    switch (cap) {
    case DRI_LOADER_CAP_RGBA_ORDERING:
       return 1;
+   case DRI_LOADER_CAP_FP16:
+      /* gralloc allocates RGBA_FP16 window buffers (wide colour / HDR) */
+      return 1;
    default:
       return 0;
    }
@@ -792,6 +879,9 @@ droid_add_configs_for_visuals(_EGLDisplay *disp)
       {HAL_PIXEL_FORMAT_RGBA_8888, PIPE_FORMAT_RGBA8888_UNORM},
       {HAL_PIXEL_FORMAT_RGBX_8888, PIPE_FORMAT_RGBX8888_UNORM},
       {HAL_PIXEL_FORMAT_RGB_565, PIPE_FORMAT_B5G6R5_UNORM},
+      /* Wide colour gamut / HDR: HWUI and SurfaceFlinger look for these. */
+      {HAL_PIXEL_FORMAT_RGBA_1010102, PIPE_FORMAT_R10G10B10A2_UNORM},
+      {HAL_PIXEL_FORMAT_RGBA_FP16, PIPE_FORMAT_R16G16B16A16_FLOAT},
       /* This must be after HAL_PIXEL_FORMAT_RGBA_8888, we only keep BGRA
        * visual if it turns out RGBA visual is not available.
        */
@@ -933,10 +1023,7 @@ droid_display_shared_buffer(struct dri_drawable *driDrawable, int fence_fd,
       dri2_surf->buffer = NULL;
       dri2_surf->back = NULL;
 
-      if (dri2_surf->dri_image_back) {
-         dri2_destroy_image(dri2_surf->dri_image_back);
-         dri2_surf->dri_image_back = NULL;
-      }
+      droid_release_back_image(dri2_surf);
 
       dri_invalidate_drawable(dri2_surf->dri_drawable);
       return;
@@ -1090,7 +1177,36 @@ droid_probe_device(_EGLDisplay *disp, bool swrast)
 }
 
 static EGLBoolean
-droid_open_device(_EGLDisplay *disp, bool swrast)
+droid_open_device_kgsl(_EGLDisplay *disp, bool swrast)
+{
+   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
+   static const char path[] = "/dev/kgsl-3d0";
+   static const char driver_name[] = "kgsl";
+
+   dri2_dpy->fd_render_gpu = loader_open_device(path);
+   if (dri2_dpy->fd_render_gpu < 0) {
+      _eglLog(_EGL_WARNING, "Failed to open kgsl");
+      return EGL_FALSE;
+   }
+
+   dri2_dpy->driver_name = strdup(driver_name);
+   dri2_dpy->loader_funcs = &droid_image_loader_funcs;
+
+   if (!dri2_create_screen(disp)) {
+      _eglLog(_EGL_WARNING, "DRI2: Failed to create screen");
+      droid_unload_driver(disp);
+      goto error;
+   }
+
+   return EGL_TRUE;
+error:
+   close(dri2_dpy->fd_render_gpu);
+   dri2_dpy->fd_render_gpu = -1;
+   return EGL_FALSE;
+}
+
+static EGLBoolean
+droid_open_device_drm(_EGLDisplay *disp, bool swrast)
 {
 #define MAX_DRM_DEVICES 64
    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
@@ -1166,6 +1282,24 @@ droid_open_device(_EGLDisplay *disp, bool swrast)
    return EGL_TRUE;
 }
 
+static EGLBoolean
+droid_open_device(_EGLDisplay *disp, bool swrast)
+{
+#ifdef HAVE_LIBDRM
+   if(droid_open_device_drm(disp, swrast))
+      goto done;
+#endif
+
+#ifdef HAVE_FREEDRENO_KGSL
+   if(droid_open_device_kgsl(disp, swrast))
+      goto done;
+#endif
+   return EGL_FALSE;
+
+done:
+   return EGL_TRUE;
+}
+
 EGLBoolean
 dri2_initialize_android(_EGLDisplay *disp)
 {
@@ -1207,7 +1341,7 @@ dri2_initialize_android(_EGLDisplay *disp)
 
    dri2_dpy->fd_display_gpu = dri2_dpy->fd_render_gpu;
 
-   if (!dri2_dpy->pure_swrast && !dri2_setup_device(disp, false)) {
+   if (!dri2_dpy->pure_swrast && strcmp(dri2_dpy->driver_name, "kgsl") != 0 && !dri2_setup_device(disp, false)) {
       err = "DRI2: failed to setup EGLDevice";
       goto cleanup;
    }

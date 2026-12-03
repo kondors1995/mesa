@@ -325,6 +325,20 @@ fd6_context_create(struct pipe_screen *pscreen, void *priv,
    fd6_emit_static_regs<CHIP>(restore, &fd6_ctx->base);
    fd6_ctx->restore = restore;
 
+   /* Protected content: the pipe gets a secure kernel context (before any
+    * submit), resources are allocated with FD_BO_SECURE and rendering is
+    * bypass only.
+    * shortcut: shader private memory (screen->pvtmem, baked into shared
+    * program state) stays non-secure, so a spilling shader faults in a
+    * protected context; make pvtmem per-context if that shows up.
+    */
+   if ((flags & PIPE_CONTEXT_PROTECTED) &&
+       (!screen->has_protected ||
+        fd_pipe_set_param(fd6_ctx->base.pipe, FD_PROTECTED, 1))) {
+      pctx->destroy(pctx);
+      return NULL;
+   }
+
    return fd_context_init_tc(pctx, flags);
 }
 FD_GENX(fd6_context_create);

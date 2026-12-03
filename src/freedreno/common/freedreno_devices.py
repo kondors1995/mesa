@@ -261,6 +261,8 @@ a6xx_gen2 = GPUProps(
         depth_bounds_require_depth_test_quirk = True, # TODO: check if true
         has_dp2acc = False, # TODO: check if true
         has_8bpp_ubwc = False,
+        # The blob fast-clears LRZ (GRAS_LRZ_CNTL.FC_ENABLE) on A640.
+        enable_lrz_fast_clear = True,
     )
 
 a6xx_gen3 = GPUProps(

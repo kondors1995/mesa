@@ -90,6 +90,8 @@ virtio_pipe_get_param(struct fd_pipe *pipe, enum fd_param_id param,
       return 0;
    case FD_UCHE_TRAP_BASE:
       return query_param(pipe, MSM_PARAM_UCHE_TRAP_BASE, value);
+   case FD_PROTECTED:
+      return -1; /* no protected content support */
    default:
       ERROR_MSG("invalid param id: %d", param);
       return -1;

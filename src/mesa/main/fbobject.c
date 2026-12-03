@@ -245,10 +245,19 @@ _mesa_lookup_framebuffer_err(struct gl_context *ctx, GLuint id,
  * test for framebuffer completeness to be done before the framebuffer
  * is used.
  */
+static void end_tiling_qcom(struct gl_context *ctx);
+
 static void
 invalidate_framebuffer(struct gl_framebuffer *fb)
 {
+   GET_CURRENT_CONTEXT(ctx);
+
    fb->_Status = 0; /* "indeterminate" */
+
+   /* QCOM_tiled_rendering: changing the draw framebuffer's attachments ends
+    * the tile. */
+   if (ctx && fb == ctx->DrawBuffer)
+      end_tiling_qcom(ctx);
 }
 
 
@@ -3461,6 +3470,7 @@ _mesa_bind_framebuffers(struct gl_context *ctx,
    if (bindDrawBuf) {
       FLUSH_VERTICES(ctx, _NEW_BUFFERS, 0);
       ST_SET_STATE(ctx->NewDriverState, ST_NEW_SAMPLE_STATE);
+      end_tiling_qcom(ctx);
 
       /* check if old framebuffer had any texture attachments */
       if (oldDrawFb)
@@ -5778,6 +5788,105 @@ discard_attachments(struct gl_context *ctx, struct gl_framebuffer *fb,
 
       do_discard_framebuffer(ctx, fb, att);
    }
+}
+
+/* GL_QCOM_tiled_rendering preserveMask bits */
+#define TILE_QCOM_COLOR0   0x00000001
+#define TILE_QCOM_DEPTH0   0x00000100
+#define TILE_QCOM_STENCIL0 0x00010000
+
+static void
+end_tiling_qcom(struct gl_context *ctx)
+{
+   if (!ctx->TiledRenderingQCOM.Active)
+      return;
+
+   FLUSH_VERTICES(ctx, 0, 0);
+   ST_SET_STATE(ctx->NewDriverState, ST_NEW_SCISSOR | ST_NEW_RASTERIZER);
+   ctx->TiledRenderingQCOM.Active = false;
+}
+
+/* Buffers the tile leaves undefined (not in preserveMask) are discarded, so
+ * the driver can skip the GMEM load at start and the resolve at end.
+ * invalidate_resource only discards whole surfaces, so this is done only
+ * when the tile covers the whole framebuffer.  Render target i is draw
+ * buffer i; MULTISAMPLE bits are only a hint and ignored.
+ */
+static void
+discard_tile_qcom(struct gl_context *ctx, GLbitfield preserveMask)
+{
+   struct gl_framebuffer *fb = ctx->DrawBuffer;
+   const GLint x = ctx->TiledRenderingQCOM.X, y = ctx->TiledRenderingQCOM.Y;
+   uint32_t mask = 0;
+
+   if (x > 0 || y > 0 ||
+       x + ctx->TiledRenderingQCOM.Width < (GLint)fb->Width ||
+       y + ctx->TiledRenderingQCOM.Height < (GLint)fb->Height)
+      return;
+
+   for (unsigned i = 0; i < fb->_NumColorDrawBuffers && i < 8; i++) {
+      const gl_buffer_index b = fb->_ColorDrawBufferIndexes[i];
+      if (b != BUFFER_NONE && !(preserveMask & (TILE_QCOM_COLOR0 << i)))
+         mask |= BITFIELD_BIT(b);
+   }
+   if (!(preserveMask & TILE_QCOM_DEPTH0))
+      mask |= BITFIELD_BIT(BUFFER_DEPTH);
+   if (!(preserveMask & TILE_QCOM_STENCIL0))
+      mask |= BITFIELD_BIT(BUFFER_STENCIL);
+
+   discard_attachments(ctx, fb, mask);
+}
+
+void GLAPIENTRY
+_mesa_StartTilingQCOM(GLuint x, GLuint y, GLuint width, GLuint height,
+                      GLbitfield preserveMask)
+{
+   GET_CURRENT_CONTEXT(ctx);
+   struct gl_framebuffer *fb = ctx->DrawBuffer;
+
+   if (ctx->TiledRenderingQCOM.Active) {
+      _mesa_error(ctx, GL_INVALID_OPERATION, "glStartTilingQCOM(already tiling)");
+      return;
+   }
+
+   if (ctx->NewState)
+      _mesa_update_state(ctx);
+
+   if (fb->_Status != GL_FRAMEBUFFER_COMPLETE_EXT) {
+      _mesa_error(ctx, GL_INVALID_OPERATION,
+                  "glStartTilingQCOM(incomplete framebuffer)");
+      return;
+   }
+
+   /* "silently clamped to the extents of the render target" */
+   const uint64_t x0 = MIN2(x, fb->Width), y0 = MIN2(y, fb->Height);
+   const uint64_t x1 = MIN2((uint64_t)x + width, fb->Width);
+   const uint64_t y1 = MIN2((uint64_t)y + height, fb->Height);
+
+   FLUSH_VERTICES(ctx, 0, 0);
+   ST_SET_STATE(ctx->NewDriverState, ST_NEW_SCISSOR | ST_NEW_RASTERIZER);
+   ctx->TiledRenderingQCOM.Active = true;
+   ctx->TiledRenderingQCOM.X = x0;
+   ctx->TiledRenderingQCOM.Y = y0;
+   ctx->TiledRenderingQCOM.Width = x1 - x0;
+   ctx->TiledRenderingQCOM.Height = y1 - y0;
+
+   discard_tile_qcom(ctx, preserveMask);
+}
+
+void GLAPIENTRY
+_mesa_EndTilingQCOM(GLbitfield preserveMask)
+{
+   GET_CURRENT_CONTEXT(ctx);
+
+   if (!ctx->TiledRenderingQCOM.Active) {
+      _mesa_error(ctx, GL_INVALID_OPERATION, "glEndTilingQCOM(not tiling)");
+      return;
+   }
+
+   FLUSH_VERTICES(ctx, 0, 0);
+   discard_tile_qcom(ctx, preserveMask);
+   end_tiling_qcom(ctx);
 }
 
 static void

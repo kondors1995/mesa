@@ -46,6 +46,7 @@ static const char caf_gralloc_author[] = "Code Aurora Forum";
 #define GRALLOC_MODULE_PERFORM_GET_COLOR_SPACE_FROM_HANDLE 6
 #define GRALLOC_MODULE_PERFORM_GET_YUV_PLANE_INFO 7
 #define GRALLOC_MODULE_PERFORM_GET_UBWC_FLAG 9
+#define GRALLOC_MODULE_PERFORM_SET_SINGLE_BUFFER_MODE 13
 
 #define HAL_CSC_ITU_R_601 0
 #define HAL_CSC_ITU_R_601_FR 1
@@ -216,6 +217,28 @@ qcom_get_buffer_color_info(struct u_gralloc *gralloc,
    return 0;
 }
 
+/* No extra usage: the QTI mapper rejects AHARDWAREBUFFER_USAGE_FRONT_BUFFER
+ * and the blob front-renders into ordinary (UBWC) window buffers. */
+static int
+front_rendering_usage(struct u_gralloc *gralloc, uint64_t *out_usage)
+{
+   *out_usage = 0;
+   return 0;
+}
+
+/* Sets SET_SINGLE_BUFFER_MODE in the buffer's QTI metadata. */
+static int
+set_front_rendering(struct u_gralloc *gralloc,
+                    struct u_gralloc_buffer_handle *hnd, bool enable)
+{
+   struct qcom_gralloc *gr = (struct qcom_gralloc *)gralloc;
+   uint32_t value = enable;
+
+   return gr->perform(gr->perform_handle,
+                      GRALLOC_MODULE_PERFORM_SET_SINGLE_BUFFER_MODE,
+                      hnd->handle, &value);
+}
+
 static int
 destroy(struct u_gralloc *gralloc)
 {
@@ -295,6 +318,8 @@ u_gralloc_qcom_create()
 
    gr->base.ops.get_buffer_basic_info = get_buffer_info;
    gr->base.ops.get_buffer_color_info = qcom_get_buffer_color_info;
+   gr->base.ops.get_front_rendering_usage = front_rendering_usage;
+   gr->base.ops.set_front_rendering = set_front_rendering;
    gr->base.ops.destroy = destroy;
 
    mesa_logi("Using QCOM gralloc (aosp/hardware/qcom/display/*/libgralloc). ");

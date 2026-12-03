@@ -514,7 +514,8 @@ gmem_key_init(struct fd_batch *batch, bool assume_zs, bool no_scis_opt)
                util_format_description(pfb->zsbuf.format);
          if (util_format_has_depth(desc) && !(zsclear & FD_BUFFER_DEPTH))
             batch->restore |= FD_BUFFER_DEPTH;
-         if (util_format_has_stencil(desc) && !(zsclear & FD_BUFFER_STENCIL))
+         if (util_format_has_stencil(desc) && !(zsclear & FD_BUFFER_STENCIL) &&
+             !fd_resource(pfb->zsbuf.texture)->stencil_undefined)
             batch->restore |= FD_BUFFER_STENCIL;
       }
    } else {
@@ -652,8 +653,26 @@ render_tiles(struct fd_batch *batch, struct fd_gmem_stateobj *gmem) assert_dt
    if (batch->restore)
       ctx->stats.batch_restore++;
 
+   /* EGL_KHR_partial_update: the client only renders inside the damage
+    * region and content outside it must be preserved, so tiles that miss it
+    * entirely need no restore, draw or resolve. Not with queries active,
+    * whose per-tile accumulation expects every tile.
+    */
+   const struct pipe_scissor_state *damage = NULL;
+   struct pipe_framebuffer_state *pfb = &batch->framebuffer;
+   if (pfb->nr_cbufs == 1 && pfb->cbufs[0].texture &&
+       fd_resource(pfb->cbufs[0].texture)->damage_valid &&
+       !batch->query_providers_used && list_is_empty(&ctx->acc_active_queries))
+      damage = &fd_resource(pfb->cbufs[0].texture)->damage;
+
    for (i = 0; i < (gmem->nbins_x * gmem->nbins_y); i++) {
       struct fd_tile *tile = &gmem->tile[i];
+
+      if (damage &&
+          (tile->xoff > damage->maxx || tile->yoff > damage->maxy ||
+           tile->xoff + tile->bin_w <= damage->minx ||
+           tile->yoff + tile->bin_h <= damage->miny))
+         continue;
 
       trace_start_tile(&batch->trace, batch->gmem, tile->bin_h, tile->yoff, tile->bin_w,
                        tile->xoff);
@@ -767,6 +786,14 @@ fd_gmem_render_tiles(struct fd_batch *batch)
       trace_framebuffer_state(&batch->trace, batch->gmem, pfb);
    }
 
+   /* Protected contexts render in bypass, decided before autotune: binning
+    * (VSC streams, the CPU-read overflow flag) and autotune's ZPASS_DONE
+    * sample counts are GPU writes to non-secure memory from secure mode
+    * (RBBM TSB write error).
+    */
+   if (ctx->flags & PIPE_CONTEXT_PROTECTED)
+      sysmem = true;
+
    if (ctx->emit_sysmem_prep && !sysmem) {
       if (fd_autotune_use_bypass(&ctx->autotune, batch) && !FD_DBG(GMEM)) {
          sysmem = true;
@@ -791,6 +818,24 @@ fd_gmem_render_tiles(struct fd_batch *batch)
    }
    if (pfb->zsbuf.texture && pfb->zsbuf.first_layer < pfb->zsbuf.last_layer)
       sysmem = true;
+
+   /* mem<->gmem blits work in 16x4 blocks. Our own layouts pad the last level
+    * to 4 rows, but external (gralloc/dma-buf) linear layouts keep their exact
+    * height, so GMEM load/store would touch rows past the end of the buffer
+    * (GPU page faults). Render those in bypass, like turnip's need_y2_align.
+    */
+   if (ctx->emit_sysmem_prep) {
+      for (unsigned i = 0; i <= pfb->nr_cbufs; i++) {
+         struct pipe_surface *psurf = i < pfb->nr_cbufs ? &pfb->cbufs[i] : &pfb->zsbuf;
+         if (!psurf->texture)
+            continue;
+         struct fd_resource *rsc = fd_resource(psurf->texture);
+         if (rsc->layout.explicit_layout &&
+             !fd_resource_tile_mode(psurf->texture, psurf->level) &&
+             u_minify(psurf->texture->height0, psurf->level) % 4)
+            sysmem = true;
+      }
+   }
 
    /* Tessellation doesn't seem to support tiled rendering so fall back to
     * bypass.

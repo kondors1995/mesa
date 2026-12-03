@@ -589,6 +589,19 @@
 
 <!-- 64. GL_EXT_discard_framebuffer -->
 
+<category name="GL_QCOM_tiled_rendering" number="70">
+    <function name="StartTilingQCOM" es1="1.0" es2="2.0" desktop="false">
+        <param name="x" type="GLuint"/>
+        <param name="y" type="GLuint"/>
+        <param name="width" type="GLuint"/>
+        <param name="height" type="GLuint"/>
+        <param name="preserveMask" type="GLbitfield"/>
+    </function>
+    <function name="EndTilingQCOM" es1="1.0" es2="2.0" desktop="false">
+        <param name="preserveMask" type="GLbitfield"/>
+    </function>
+</category>
+
 <category name="GL_EXT_discard_framebuffer" number="64">
     <function name="DiscardFramebufferEXT" es1="1.0" es2="2.0" desktop="false">
         <param name="target" type="GLenum"/>

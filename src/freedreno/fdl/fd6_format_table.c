@@ -294,6 +294,11 @@ static const struct fd6_format formats[PIPE_FORMAT_COUNT] = {
 
    /* compressed */
    _T_(ETC1_RGB8, ETC1,                         WZYX),
+
+   /* ATC */
+   _T_(ATC_RGB,               ATC_RGB,               WZYX),
+   _T_(ATC_RGBA_EXPLICIT,     ATC_RGBA_EXPLICIT,     WZYX),
+   _T_(ATC_RGBA_INTERPOLATED, ATC_RGBA_INTERPOLATED, WZYX),
    _T_(ETC2_RGB8, ETC2_RGB8,                    WZYX),
    _T_(ETC2_SRGB8, ETC2_RGB8,                   WZYX),
    _T_(ETC2_RGB8A1, ETC2_RGB8A1,                WZYX),
@@ -357,6 +362,28 @@ static const struct fd6_format formats[PIPE_FORMAT_COUNT] = {
    _T_(ASTC_10x10_SRGB, ASTC_10x10,             WZYX),
    _T_(ASTC_12x10_SRGB, ASTC_12x10,             WZYX),
    _T_(ASTC_12x12_SRGB, ASTC_12x12,             WZYX),
+
+   /* 3D ASTC */
+   _T_(ASTC_3x3x3, ASTC_3x3x3, WZYX),
+   _T_(ASTC_4x3x3, ASTC_4x3x3, WZYX),
+   _T_(ASTC_4x4x3, ASTC_4x4x3, WZYX),
+   _T_(ASTC_4x4x4, ASTC_4x4x4, WZYX),
+   _T_(ASTC_5x4x4, ASTC_5x4x4, WZYX),
+   _T_(ASTC_5x5x4, ASTC_5x5x4, WZYX),
+   _T_(ASTC_5x5x5, ASTC_5x5x5, WZYX),
+   _T_(ASTC_6x5x5, ASTC_6x5x5, WZYX),
+   _T_(ASTC_6x6x5, ASTC_6x6x5, WZYX),
+   _T_(ASTC_6x6x6, ASTC_6x6x6, WZYX),
+   _T_(ASTC_3x3x3_SRGB, ASTC_3x3x3, WZYX),
+   _T_(ASTC_4x3x3_SRGB, ASTC_4x3x3, WZYX),
+   _T_(ASTC_4x4x3_SRGB, ASTC_4x4x3, WZYX),
+   _T_(ASTC_4x4x4_SRGB, ASTC_4x4x4, WZYX),
+   _T_(ASTC_5x4x4_SRGB, ASTC_5x4x4, WZYX),
+   _T_(ASTC_5x5x4_SRGB, ASTC_5x5x4, WZYX),
+   _T_(ASTC_5x5x5_SRGB, ASTC_5x5x5, WZYX),
+   _T_(ASTC_6x5x5_SRGB, ASTC_6x5x5, WZYX),
+   _T_(ASTC_6x6x5_SRGB, ASTC_6x6x5, WZYX),
+   _T_(ASTC_6x6x6_SRGB, ASTC_6x6x6, WZYX),
 
    _T_(ASTC_4x4_FLOAT,   ASTC_4x4,              WZYX),
    _T_(ASTC_5x4_FLOAT,   ASTC_5x4,              WZYX),

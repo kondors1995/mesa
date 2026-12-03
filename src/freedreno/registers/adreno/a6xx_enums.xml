@@ -129,6 +129,12 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 
 	<value value="0xa0" name="FMT6_Z24_UNORM_S8_UINT"/>
 
+	<!-- ATC (GL_AMD_compressed_ATC_texture), confirmed against the vendor
+	     driver's texture descriptors on A640 -->
+	<value value="0xa8" name="FMT6_ATC_RGB"/>
+	<value value="0xa9" name="FMT6_ATC_RGBA_EXPLICIT"/>
+	<value value="0xaa" name="FMT6_ATC_RGBA_INTERPOLATED"/>
+
 	<value value="0xab" name="FMT6_ETC2_RG11_UNORM"/>
 	<value value="0xac" name="FMT6_ETC2_RG11_SNORM"/>
 	<value value="0xad" name="FMT6_ETC2_R11_UNORM"/>
@@ -165,6 +171,18 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 	<value value="0xcc" name="FMT6_ASTC_10x10"/>
 	<value value="0xcd" name="FMT6_ASTC_12x10"/>
 	<value value="0xce" name="FMT6_ASTC_12x12"/>
+	<!-- 3D ASTC (OES_texture_compression_astc), confirmed against the vendor
+	     driver's texture descriptors on A640; sRGB uses the descriptor bit -->
+	<value value="0xcf" name="FMT6_ASTC_3x3x3"/>
+	<value value="0xd0" name="FMT6_ASTC_4x3x3"/>
+	<value value="0xd1" name="FMT6_ASTC_4x4x3"/>
+	<value value="0xd2" name="FMT6_ASTC_4x4x4"/>
+	<value value="0xd3" name="FMT6_ASTC_5x4x4"/>
+	<value value="0xd4" name="FMT6_ASTC_5x5x4"/>
+	<value value="0xd5" name="FMT6_ASTC_5x5x5"/>
+	<value value="0xd6" name="FMT6_ASTC_6x5x5"/>
+	<value value="0xd7" name="FMT6_ASTC_6x6x5"/>
+	<value value="0xd8" name="FMT6_ASTC_6x6x6"/>
 
 	<!-- for sampling stencil (integer, 2nd channel), not available on a630 -->
 	<value value="0xea" name="FMT6_Z24_UINT_S8_UINT"/>

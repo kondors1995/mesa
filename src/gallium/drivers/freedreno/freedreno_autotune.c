@@ -189,6 +189,15 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
    if (use_bypass)
       return true;
 
+   /* Large MRT + depth/stencil passes (deferred G-buffers) are what tiling is
+    * for: in sysmem they lose the binning pass's LRZ prefill and pay CCU
+    * read-modify-writes for every MRT. The sample-count heuristic below can
+    * flip them to bypass frame to frame; the blob always bins them.
+    */
+   if (pfb->nr_cbufs >= 2 && pfb->zsbuf.texture &&
+       pfb->width * pfb->height >= 1920 * 1080)
+      return false;
+
    if (history->num_results > 0) {
       uint32_t total_samples = 0;
 

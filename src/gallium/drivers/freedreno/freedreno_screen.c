@@ -430,6 +430,8 @@ fd_init_screen_caps(struct fd_screen *screen)
 
    caps->robust_buffer_access_behavior =
    caps->device_reset_status_query = screen->has_robustness;
+   caps->device_protected_context = screen->has_protected;
+   caps->device_protected_surface = screen->has_protected;
 
    caps->compute = has_compute(screen);
 
@@ -500,6 +502,12 @@ fd_init_screen_caps(struct fd_screen *screen)
        */
       (is_a4xx(screen) || is_a5xx(screen) || is_a6xx(screen) ?
        A4XX_MAX_TEXEL_BUFFER_ELEMENTS_UINT : 0);
+
+   /* SSBOs use an R32_UINT buffer descriptor (fd6_ssbo_descriptor), so they
+    * can span the full texel range; the blob reports 512 MiB too.
+    */
+   if (is_a6xx(screen))
+      caps->max_shader_buffer_size = A4XX_MAX_TEXEL_BUFFER_ELEMENTS_UINT * 4u;
 
    caps->texture_border_color_quirk = PIPE_QUIRK_TEXTURE_BORDER_COLOR_SWIZZLE_FREEDRENO;
 
@@ -872,7 +880,7 @@ fd_screen_is_dmabuf_modifier_supported(struct pipe_screen *pscreen,
 
 struct fd_bo *
 fd_screen_bo_from_handle(struct pipe_screen *pscreen,
-                         struct winsys_handle *whandle)
+                         struct winsys_handle *whandle, bool secure)
 {
    struct fd_screen *screen = fd_screen(pscreen);
    struct fd_bo *bo;
@@ -882,7 +890,9 @@ fd_screen_bo_from_handle(struct pipe_screen *pscreen,
    } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
       bo = fd_bo_from_handle(screen->dev, whandle->handle, 0);
    } else if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
-      bo = fd_bo_from_dmabuf(screen->dev, whandle->handle);
+      bo = (secure && screen->has_protected)
+              ? fd_bo_from_dmabuf_secure(screen->dev, whandle->handle)
+              : fd_bo_from_dmabuf(screen->dev, whandle->handle);
    } else {
       DBG("Attempt to import unsupported handle type %d", whandle->type);
       return NULL;
@@ -1053,6 +1063,9 @@ fd_screen_create(int fd,
    }
 
    screen->has_syncobj = fd_has_syncobj(screen->dev);
+
+   if (is_a6xx(screen) && !fd_pipe_get_param(screen->pipe, FD_PROTECTED, &val))
+      screen->has_protected = val;
 
    /* parse driconf configuration now for device specific overrides: */
    driParseConfigFiles(config->options, config->options_info,

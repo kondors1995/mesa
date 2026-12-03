@@ -1669,6 +1669,8 @@ all_functions = [
     "GetnHistogramARB",
     "GetnMinmaxARB",
     "GetnSeparableFilterARB",
+    "StartTilingQCOM",
+    "EndTilingQCOM",
 ]
 
 offsets = {}

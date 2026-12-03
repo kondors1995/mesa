@@ -195,11 +195,19 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
            (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT),
            FD_BO_CACHED_COHERENT) |
       COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
-      COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
+      COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT) |
+      COND(prsc->bind & PIPE_BIND_PROTECTED, FD_BO_SECURE | FD_BO_NOMAP);
 
    if (rsc->bo)
       fd_bo_del(rsc->bo);
 
+   /* Reading the last texel of a buffer through a 3-component format (a
+    * PBO upload sampling RGB16/RGB32) reads past the end of the buffer
+    * (TP/VFD page faults when the BO ends at an unmapped page); measured to
+    * stay within 64 bytes, so a cache line of slack keeps it inside the BO.
+    */
+   if (prsc->target == PIPE_BUFFER)
+      size += 64;
    struct fd_bo *bo =
       fd_bo_new(screen->dev, size, flags, "%ux%ux%u@%u:%x", prsc->width0,
                 prsc->height0, prsc->depth0, rsc->layout.cpp, prsc->bind);
@@ -824,8 +832,10 @@ resource_transfer_map_unsync(struct pipe_context *pctx,
             box->x / util_format_get_blockwidth(format) * rsc->layout.cpp +
             fd_resource_offset(rsc, level, box->z);
 
-   if (usage & PIPE_MAP_WRITE)
+   if (usage & PIPE_MAP_WRITE) {
       rsc->valid = true;
+      rsc->stencil_undefined = false;
+   }
 
    return buf + offset;
 }
@@ -1396,6 +1406,7 @@ fd_resource_allocate_and_resolve(struct pipe_screen *pscreen,
    }
 
    rsc->internal_format = format;
+   rsc->stencil_undefined = format == PIPE_FORMAT_Z24_UNORM_S8_UINT;
 
    if (prsc->target == PIPE_BUFFER) {
       assert(prsc->format == PIPE_FORMAT_R8_UNORM);
@@ -1582,7 +1593,9 @@ fd_resource_from_handle(struct pipe_screen *pscreen,
 
    rsc->b.is_shared = true;
 
-   struct fd_bo *bo = fd_screen_bo_from_handle(pscreen, handle);
+   /* protected images (EGL_PROTECTED_CONTENT_EXT) are imported as secure */
+   struct fd_bo *bo = fd_screen_bo_from_handle(
+      pscreen, handle, tmpl->bind & PIPE_BIND_PROTECTED);
    if (!bo) {
       if (FD_DBG(LAYOUT))
          mesa_loge("handle import failed for: %" PRSC_FMT, PRSC_ARGS(tmpl));
@@ -1679,6 +1692,7 @@ fd_invalidate_resource(struct pipe_context *pctx,
    }
 
    rsc->valid = false;
+   rsc->stencil_undefined = prsc->format == PIPE_FORMAT_Z24_UNORM_S8_UINT;
 }
 
 static enum pipe_format
@@ -1824,7 +1838,7 @@ fd_memobj_create_from_handle(struct pipe_screen *pscreen,
    if (!memobj)
       return NULL;
 
-   struct fd_bo *bo = fd_screen_bo_from_handle(pscreen, whandle);
+   struct fd_bo *bo = fd_screen_bo_from_handle(pscreen, whandle, false);
    if (!bo) {
       free(memobj);
       return NULL;
@@ -1848,6 +1862,39 @@ fd_memobj_destroy(struct pipe_screen *pscreen,
    free(pmemobj);
 }
 
+static void
+fd_resource_set_damage_region(struct pipe_screen *pscreen,
+                              struct pipe_resource *prsc, unsigned int nrects,
+                              const struct pipe_box *rects)
+{
+   struct fd_resource *rsc = fd_resource(prsc);
+   int w = prsc->width0, h = prsc->height0;
+   int minx = w, miny = h, maxx = -1, maxy = -1;
+
+   /* EGL damage rects use a bottom-left origin; tiles are top-left. */
+   for (unsigned i = 0; i < nrects; i++) {
+      int x0 = MAX2(rects[i].x, 0);
+      int x1 = MIN2(rects[i].x + rects[i].width, w) - 1;
+      int y0 = MAX2(h - (rects[i].y + rects[i].height), 0);
+      int y1 = MIN2(h - rects[i].y, h) - 1;
+      if (x1 < x0 || y1 < y0)
+         continue;
+      minx = MIN2(minx, x0);
+      miny = MIN2(miny, y0);
+      maxx = MAX2(maxx, x1);
+      maxy = MAX2(maxy, y1);
+   }
+
+   /* No rects (or only empty ones) means the whole surface. */
+   rsc->damage_valid = nrects && maxx >= 0;
+   if (rsc->damage_valid) {
+      rsc->damage.minx = minx;
+      rsc->damage.miny = miny;
+      rsc->damage.maxx = maxx;
+      rsc->damage.maxy = maxy;
+   }
+}
+
 void
 fd_resource_screen_init(struct pipe_screen *pscreen)
 {
@@ -1862,6 +1909,8 @@ fd_resource_screen_init(struct pipe_screen *pscreen)
    pscreen->resource_get_handle = fd_resource_get_handle;
    pscreen->resource_get_param = fd_resource_get_param;
    pscreen->resource_destroy = u_transfer_helper_resource_destroy;
+   if (is_a6xx(screen))
+      pscreen->set_damage_region = fd_resource_set_damage_region;
 
    pscreen->transfer_helper =
       u_transfer_helper_create(&transfer_vtbl,

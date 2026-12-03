@@ -54,7 +54,7 @@ st_update_scissor( struct st_context *st )
    unsigned i;
    bool changed = false;
 
-   if (!ctx->Scissor.EnableFlags)
+   if (!ctx->Scissor.EnableFlags && !ctx->TiledRenderingQCOM.Active)
       return;
 
    for (i = 0 ; i < st->state.num_viewports; i++) {
@@ -77,11 +77,21 @@ st_update_scissor( struct st_context *st )
             scissor[i].maxx = xmax;
          if (ymax < (GLint) scissor[i].maxy)
             scissor[i].maxy = ymax;
-         
-         /* check for null space */
-         if (scissor[i].minx >= scissor[i].maxx || scissor[i].miny >= scissor[i].maxy)
-            scissor[i].minx = scissor[i].miny = scissor[i].maxx = scissor[i].maxy = 0;
       }
+
+      /* GL_QCOM_tiled_rendering: rendering only updates the active tile */
+      if (ctx->TiledRenderingQCOM.Active) {
+         scissor[i].minx = MAX2(scissor[i].minx, ctx->TiledRenderingQCOM.X);
+         scissor[i].miny = MAX2(scissor[i].miny, ctx->TiledRenderingQCOM.Y);
+         scissor[i].maxx = MIN2(scissor[i].maxx, ctx->TiledRenderingQCOM.X +
+                                                ctx->TiledRenderingQCOM.Width);
+         scissor[i].maxy = MIN2(scissor[i].maxy, ctx->TiledRenderingQCOM.Y +
+                                                ctx->TiledRenderingQCOM.Height);
+      }
+
+      /* check for null space */
+      if (scissor[i].minx >= scissor[i].maxx || scissor[i].miny >= scissor[i].maxy)
+         scissor[i].minx = scissor[i].miny = scissor[i].maxx = scissor[i].maxy = 0;
 
       /* Now invert Y if needed.
        * Gallium drivers use the convention Y=0=top for surfaces.

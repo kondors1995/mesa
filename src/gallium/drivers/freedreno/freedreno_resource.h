@@ -113,6 +113,16 @@ struct fd_resource {
    /* buffer range that has been initialized */
    struct util_range valid_buffer_range;
    bool valid;
+   /* Packed Z24S8 whose stencil hasn't been written since allocation or
+    * invalidation: passes that only use depth needn't load it into GMEM.
+    */
+   bool stencil_undefined;
+
+   /* EGL_KHR_partial_update: bounding box (top-left origin, inclusive) of the
+    * region the client will render this frame; tiles outside it are skipped.
+    */
+   bool damage_valid;
+   struct pipe_scissor_state damage;
    struct renderonly_scanout *scanout;
 
    /* reference to the resource holding stencil data for a z32_s8 texture */
@@ -147,6 +157,12 @@ struct fd_resource {
    /* LRZ */
    struct fdl_lrz_layout lrz_layout;
    bool lrz_valid : 1;
+   /* A6XX: the LRZ fast-clear buffer was set by the last LRZ clear, so draws
+    * may enable GRAS_LRZ_CNTL.FC_ENABLE.
+    */
+   bool lrz_fc_valid : 1;
+   /* A6XX: the direction the fast-clear value implies (1.0: LESS, 0.0: GREATER) */
+   enum fd_lrz_direction lrz_fc_direction : 2;
    enum fd_lrz_direction lrz_direction : 2;
    struct fd_bo *lrz;
 };

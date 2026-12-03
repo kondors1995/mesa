@@ -148,14 +148,28 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
    out->strides[0] = stride;
 
 #ifdef HAS_FREEDRENO
-   uint32_t gmsm = ('g' << 24) | ('m' << 16) | ('s' << 8) | 'm';
+  /* uint32_t gmsm = ('g' << 24) | ('m' << 16) | ('s' << 8) | 'm';
    if (hnd->handle->numInts >= 2 && hnd->handle->data[hnd->handle->numFds] == gmsm) {
-      /* This UBWC flag was introduced in a5xx. */
-      bool ubwc = hnd->handle->data[hnd->handle->numFds + 1] & 0x08000000;
-      out->modifier = ubwc ? DRM_FORMAT_MOD_QCOM_COMPRESSED : DRM_FORMAT_MOD_LINEAR;
+
    }
+   */
+   
+   /* TODO: Actually find a way to detect a Qualcomm vendor allocated buffer */
+   /* This UBWC flag was introduced in a5xx. */
+   bool ubwc = hnd->handle->numInts >= 2 &&
+               (hnd->handle->data[hnd->handle->numFds + 1] & 0x08000000);
+   out->modifier = ubwc ? DRM_FORMAT_MOD_QCOM_COMPRESSED : DRM_FORMAT_MOD_LINEAR;
 #endif
 
+   return 0;
+}
+
+/* No extra usage: the QTI mapper rejects AHARDWAREBUFFER_USAGE_FRONT_BUFFER
+ * and the blob front-renders into ordinary (UBWC) window buffers. */
+static int
+front_rendering_usage(struct u_gralloc *gralloc, uint64_t *out_usage)
+{
+   *out_usage = 0;
    return 0;
 }
 
@@ -190,6 +204,7 @@ u_gralloc_fallback_create()
    }
 
    gr->base.ops.get_buffer_basic_info = fallback_gralloc_get_buffer_info;
+   gr->base.ops.get_front_rendering_usage = front_rendering_usage;
    gr->base.ops.destroy = destroy;
 
    mesa_logi("Using fallback gralloc implementation");

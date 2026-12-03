@@ -569,6 +569,16 @@ fd6_draw_vbos(struct fd_context *ctx, const struct pipe_draw_info *info,
               unsigned index_offset)
    assert_dt
 {
+   /* The tessellation factor/param BO is shared, non-secure and written by
+    * the HS, which secure mode blocks: drop patch draws in protected contexts.
+    */
+   if (unlikely((PIPELINE == HAS_TESS_GS) &&
+                (ctx->flags & PIPE_CONTEXT_PROTECTED) &&
+                info->mode == MESA_PRIM_PATCHES)) {
+      mesa_logw_once("freedreno: tessellation is not supported in protected contexts");
+      return;
+   }
+
    /* Non-indirect case is where we are more likely to see a high draw rate: */
    if (likely(!indirect)) {
       if (info->index_size) {
@@ -662,7 +672,9 @@ fd6_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
 
          fd_bo_del(subpass->lrz);
          subpass->lrz = fd_bo_new(ctx->screen->dev, fd_bo_size(zsbuf->lrz),
-                                  FD_BO_NOMAP, "lrz");
+                                  FD_BO_NOMAP |
+                                  COND(zsbuf->b.b.bind & PIPE_BIND_PROTECTED,
+                                       FD_BO_SECURE), "lrz");
          fd_bo_del(zsbuf->lrz);
          zsbuf->lrz = fd_bo_ref(subpass->lrz);
       }
@@ -673,6 +685,14 @@ fd6_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
 
       zsbuf->lrz_valid = true;
       zsbuf->lrz_direction = FD_LRZ_UNKNOWN;
+      /* A6XX has no LRZ clear value register: a fast-cleared block reads as
+       * 0.0 or 1.0, so only those depths can be fast-cleared.
+       */
+      zsbuf->lrz_fc_valid = ctx->screen->gen == 6 && !FD_DBG(NOLRZFC) &&
+                            zsbuf->lrz_layout.lrz_fc_size &&
+                            fdl6_lrz_fc_fully_covered(&zsbuf->lrz_layout) &&
+                            (depth == 0.0 || depth == 1.0);
+      zsbuf->lrz_fc_direction = depth == 0.0 ? FD_LRZ_GREATER : FD_LRZ_LESS;
       subpass->clear_depth = depth;
       subpass->fast_cleared |= FD_BUFFER_LRZ;
 

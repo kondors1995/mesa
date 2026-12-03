@@ -1401,6 +1401,13 @@ _mesa_make_current( struct gl_context *newCtx,
           * or not bound to a user-created FBO.
           */
          if (!newCtx->DrawBuffer || _mesa_is_winsys_fbo(newCtx->DrawBuffer)) {
+            /* QCOM_tiled_rendering: a new write surface ends the tile */
+            if (newCtx->DrawBuffer != drawBuffer &&
+                newCtx->TiledRenderingQCOM.Active) {
+               newCtx->TiledRenderingQCOM.Active = false;
+               ST_SET_STATE(newCtx->NewDriverState,
+                            ST_NEW_SCISSOR | ST_NEW_RASTERIZER);
+            }
             _mesa_reference_framebuffer(&newCtx->DrawBuffer, drawBuffer);
             /* Update the FBO's list of drawbuffers/renderbuffers.
              * For winsys FBOs this comes from the GL state (which may have

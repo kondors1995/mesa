@@ -288,7 +288,7 @@ struct dri2_egl_display {
 #ifdef HAVE_ANDROID_PLATFORM
    struct u_gralloc *gralloc;
    /* gralloc vendor usage bit for front rendering */
-   uint32_t front_rendering_usage;
+   uint64_t front_rendering_usage;
    bool has_native_fence_fd;
    bool pure_swrast;
 #endif
@@ -373,8 +373,15 @@ struct dri2_egl_surface {
    struct {
       struct ANativeWindowBuffer *buffer;
       int age;
+      /* Imported image for this buffer, kept across frames (KGSL has no
+       * dma-buf handle dedup, so re-importing every frame remaps the BO). */
+      struct dri_image *dri_image;
+      uint64_t id;
    } *color_buffers, *back;
-   uint32_t gralloc_usage;
+   bool dri_image_back_cached;
+   uint64_t gralloc_usage;
+   /* buffer flagged single-buffer in gralloc metadata (shared buffer mode) */
+   const void *single_buffer;
 #endif
 
    /* surfaceless and device */

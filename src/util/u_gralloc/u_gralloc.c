@@ -155,6 +155,16 @@ u_gralloc_get_front_rendering_usage(struct u_gralloc *gralloc,
 }
 
 int
+u_gralloc_set_front_rendering(struct u_gralloc *gralloc,
+                              struct u_gralloc_buffer_handle *hnd, bool enable)
+{
+   if (!gralloc->ops.set_front_rendering)
+      return -ENOTSUP;
+
+   return gralloc->ops.set_front_rendering(gralloc, hnd, enable);
+}
+
+int
 u_gralloc_get_type(struct u_gralloc *gralloc)
 {
    return gralloc->type;
